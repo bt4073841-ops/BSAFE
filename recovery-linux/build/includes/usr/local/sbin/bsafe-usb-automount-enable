@@ -1,0 +1,33 @@
+#!/bin/sh
+# Enable gated USB automount after LightDM is up so block udev work does not
+# compete with Wi-Fi PCI probe or early X startup.
+set +e
+touch /run/bsafe-usb-automount-enabled 2>/dev/null || true
+
+if command -v systemctl >/dev/null 2>&1; then
+  i=0
+  while [ "$i" -lt 150 ]; do
+    if systemctl is-active --quiet lightdm.service 2>/dev/null; then
+      break
+    fi
+    sleep 1
+    i=$((i + 1))
+  done
+fi
+sleep 3
+
+if command -v udevadm >/dev/null 2>&1; then
+  udevadm trigger --subsystem-match=block --action=change 2>/dev/null || true
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 30 udevadm settle 2>/dev/null || true
+  else
+    udevadm settle --timeout=30 2>/dev/null || true
+  fi
+fi
+
+# After automount is allowed: add a FAT data partition on leftover USB space
+# (Rufus/dd hybrid sticks) and create the BSAFE folder.
+if [ -x /usr/local/sbin/bsafe-usb-data-setup ]; then
+  /usr/local/sbin/bsafe-usb-data-setup >>/tmp/bsafe-usb-data-setup.log 2>&1 || true
+fi
+exit 0

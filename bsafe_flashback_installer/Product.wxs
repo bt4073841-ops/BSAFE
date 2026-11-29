@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <!-- BSAFE Flashback: Explorer previous-versions picker + shell verb.
+       Requires BSAFE Agent service with self-service recover (recover_self_*).
+       Silent: msiexec /i bsafe_flashback.msi /qn -->
+  <Package
+      Name="BSAFE Flashback"
+      Language="1033"
+      Version="$(var.BSAFE_VERSION)"
+      Manufacturer="BSAFE"
+      UpgradeCode="B4F5A617-8C9D-4E0F-A1B2-C3D4E5F60718"
+      Scope="perMachine"
+      InstallerVersion="500">
+    <Property Id="MSIFASTINSTALL" Value="3" />
+    <Property Id="BSAFE_AGENT_INSTALLED">
+      <RegistrySearch Id="SearchBsafeAgentInstalled" Root="HKLM" Key="Software\bsafe" Name="Installed" Type="raw" Bitness="always64" />
+    </Property>
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of BSAFE Flashback is already installed."
+                  AllowSameVersionUpgrades="yes"
+                  Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="IcoFlashbackArp" SourceFile="..\bsafe_ui\Assets\bsafe_gui.ico" />
+    <Property Id="ARPPRODUCTICON" Value="IcoFlashbackArp" />
+    <Property Id="ARPURLINFOABOUT" Value="$(var.BSAFE_WEBSITE)" />
+
+    <Launch
+        Condition="Privileged"
+        Message="Administrator privileges are required. Run this installer as administrator." />
+    <!-- Installed allows uninstall/repair without Agent. Fresh install and upgrade require Agent. -->
+    <Launch
+        Condition="Installed OR BSAFE_AGENT_INSTALLED"
+        Message="BSAFE Agent must be installed before BSAFE Flashback. Install bsafe_agent.msi first, then retry." />
+
+    <WixVariable Id="WixUILicenseRtf" Value="..\bsafe_installer\resources\license.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="..\bsafe_installer\resources\bannrbmp.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="..\bsafe_installer\resources\background.bmp" />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+
+    <UI>
+      <TextStyle Id="BsafeTitleFont" FaceName="Tahoma" Size="12" Bold="yes" Red="135" Green="206" Blue="250" />
+      <UIRef Id="BsafeFriendlyProgressText" />
+      <ProgressText Action="CA_KillFlashback" Message="Closing BSAFE Flashback" Template=" " />
+    </UI>
+
+    <Feature Id="FlashbackFeature" Title="BSAFE Flashback" Level="1">
+      <ComponentRef Id="cmpFlashbackExe" />
+      <ComponentGroupRef Id="cgFlashbackPublished" />
+      <ComponentRef Id="cmpFlashbackInstallRegistry" />
+      <ComponentRef Id="cmpFlashbackShellFile" />
+      <ComponentRef Id="cmpFlashbackStartMenuShortcut" />
+      <ComponentRef Id="cmpBsafeFileTypeNames" />
+    </Feature>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="BSAFE Flashback">
+        <Component Id="cmpFlashbackExe" Guid="C1D2E3F4-A5B6-4789-9ABC-DEF012345601" Bitness="always64">
+          <File Id="filFlashbackExe" Source="$(var.BSAFE_FLASHBACK_DIR)bsafe_flashback.exe" Name="bsafe_flashback.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="cmpFlashbackInstallRegistry" Guid="C1D2E3F4-A5B6-4789-9ABC-DEF012345602" Bitness="always64">
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Flashback" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Flashback" Name="InstalledVersion" Type="string" Value="$(var.BSAFE_VERSION)" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Flashback" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Flashback\Installer" Name="ProductCode" Type="string" Value="[ProductCode]" />
+        </Component>
+        <!-- Type names only (shared Guid). Open/DefaultIcon stay with Agent/Manager. -->
+        <Component Id="cmpBsafeFileTypeNames" Guid="8C2E4A71-9B3D-4F18-A6C5-1D0E7F8A2B44" Bitness="always64">
+          <?include ..\bsafe_installer\BsafeFileTypeNames.wxi ?>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <!-- Policy: Flashback does NOT write SelfServiceRecover* Config values.
+         The service enables self-service while Software\bsafe\Flashback\Installed=1
+         and defaults SelfServiceRecoverRequireInteractive=1 when the value is absent.
+         Operators may set Config keys without the MSI overwriting them on upgrade. -->
+
+    <!-- File shell verb only (folder recover is not shipped). -->
+    <Component Id="cmpFlashbackShellFile" Guid="C1D2E3F4-A5B6-4789-9ABC-DEF012345604" Bitness="always64" Directory="INSTALLFOLDER">
+      <RegistryValue Root="HKLM" Key="Software\Classes\*\shell\BsafeFlashback" Name="MUIVerb" Type="string" Value="BSAFE Flashback" KeyPath="yes" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\*\shell\BsafeFlashback" Name="Icon" Type="string" Value="[INSTALLFOLDER]bsafe_flashback.exe,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\*\shell\BsafeFlashback\command" Value="&quot;[INSTALLFOLDER]bsafe_flashback.exe&quot; &quot;%1&quot;" Type="string" />
+    </Component>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="FlashbackProgramMenuDir" Name="BSAFE">
+        <Component Id="cmpFlashbackStartMenuShortcut" Guid="C1D2E3F4-A5B6-4789-9ABC-DEF012345606" Bitness="always64">
+          <Shortcut
+              Id="scFlashback"
+              Name="BSAFE Flashback"
+              Target="[INSTALLFOLDER]bsafe_flashback.exe"
+              WorkingDirectory="INSTALLFOLDER"
+              Description="Recover previous file versions from BSAFE backups" />
+          <RemoveFolder Id="FlashbackProgramMenuDir" On="uninstall" />
+          <RegistryValue Root="HKCU" Key="Software\bsafe\FlashbackInstaller" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <SetProperty Id="TASKKILL" Value="[SystemFolder]taskkill.exe" Before="CA_KillFlashback" Sequence="execute" />
+    <CustomAction Id="CA_KillFlashback" Property="TASKKILL" ExeCommand="/F /IM bsafe_flashback.exe" Return="ignore" />
+    <util:CloseApplication Id="CloseFlashback"
+        Target="bsafe_flashback.exe"
+        Description="BSAFE Flashback must be closed before updating."
+        TerminateProcess="1"
+        RebootPrompt="no" />
+
+    <InstallUISequence>
+      <FindRelatedProducts After="AppSearch" />
+    </InstallUISequence>
+    <SetProperty Id="BSAFE_IE4UINIT" Value="[System64Folder]ie4uinit.exe" Before="CA_RefreshExplorerAssocs" Sequence="execute" />
+    <CustomAction Id="CA_RefreshExplorerAssocs" Property="BSAFE_IE4UINIT" ExeCommand="-show" Execute="immediate" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="CA_KillFlashback" Before="InstallValidate" />
+      <Custom Action="CA_RefreshExplorerAssocs" After="InstallFinalize" Condition="NOT REMOVE" />
+    </InstallExecuteSequence>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="cgFlashbackPublished" Directory="INSTALLFOLDER">
+      <Files Include="$(var.BSAFE_FLASHBACK_DIR)**">
+        <Exclude Files="$(var.BSAFE_FLASHBACK_DIR)bsafe_flashback.exe" />
+      </Files>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

@@ -1,0 +1,69 @@
+#!/bin/sh
+# Minimal graphical session: dbus user bus + Openbox (LightDM xsessions, startx ~/.xsession, or legacy nodm).
+# Epiphany/Chromium need a writable XDG_RUNTIME_DIR when logind has not set one yet.
+set +e
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# LightDM / X normally set DISPLAY; keep a fallback.
+export DISPLAY="${DISPLAY:-:0}"
+export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
+export GDK_BACKEND=x11
+export WEBKIT_DISABLE_DMABUF_RENDERER=1
+export GSK_RENDERER=cairo
+export LIBGL_ALWAYS_SOFTWARE=1
+export WEBKIT_FORCE_SANDBOX=0
+export WEBKIT_DISABLE_SANDBOX=1
+export GTK_USE_PORTAL=0
+
+_uid="$(id -u)"
+if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -w "${XDG_RUNTIME_DIR:-}" ] 2>/dev/null; then
+  export XDG_RUNTIME_DIR="/tmp/bsafe-runtime-${_uid:-0}"
+fi
+mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null
+chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+
+# LightDM can start this script before Xorg accepts clients; xsetroot/openbox then no-op or misbehave.
+_i=0
+while [ "$_i" -lt 120 ]; do
+  xset q >/dev/null 2>&1 && break
+  _i=$((_i + 1))
+  sleep 0.05
+done
+
+# If Openbox never appears, show a primitive dialog (works without a WM) for operators stuck on black+X.
+(
+  sleep 18
+  if pgrep -u "$(id -u)" -x openbox >/dev/null 2>&1; then
+    exit 0
+  fi
+  DISPLAY="${DISPLAY:-:0}" XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}" \
+    xmessage -buttons OK:0 -default OK "BSAFE: Openbox did not start. See /tmp/bsafe-session.log (tty1: shell)." 2>/dev/null || true
+) &
+
+{
+  date -Is 2>/dev/null || date
+  echo "bsafe-graphical-session: DISPLAY=$DISPLAY XAUTHORITY=$XAUTHORITY USER=${USER:-} HOME=${HOME:-}"
+  echo "PATH=$PATH"
+  command -v dbus-run-session >/dev/null 2>&1 && echo "dbus-run-session=$(command -v dbus-run-session)" || echo "dbus-run-session=MISSING"
+  command -v openbox-session >/dev/null 2>&1 && echo "openbox-session=$(command -v openbox-session)" || echo "openbox-session=MISSING"
+} >>/tmp/bsafe-session.log 2>/dev/null || true
+
+if command -v xdpyinfo >/dev/null 2>&1; then
+  xdpyinfo -display "$DISPLAY" >/tmp/bsafe-xdpyinfo.txt 2>>/tmp/bsafe-session.log || true
+fi
+
+# Defence in depth. lightdm's session-setup-script (bsafe-x-session-setup)
+# already painted the BSAFE splash on the root window. If for any reason that
+# did not run, paint the splash here too so the user never sees the X default
+# black/grey root. Fallback matches the recovery UI navy (#101224). The kiosk
+# is fullscreen so the root is only visible for a moment.
+if command -v feh >/dev/null 2>&1 && [ -f /usr/share/bsafe-recovery/splash.png ]; then
+  feh --bg-fill /usr/share/bsafe-recovery/splash.png 2>/dev/null \
+    || xsetroot -solid '#101224' 2>/dev/null || true
+else
+  xsetroot -solid '#101224' 2>/dev/null || true
+fi
+
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
+  exec dbus-run-session -- openbox-session
+fi
+exec openbox-session

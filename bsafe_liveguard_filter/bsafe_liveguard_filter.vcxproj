@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Recovery|x64">
+      <Configuration>Recovery</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{7E4B1A90-2C3D-4F56-8E9A-1B2C3D4E5F60}</ProjectGuid>
+    <RootNamespace>bsafe_liveguard_filter</RootNamespace>
+    <!-- "10.0" makes WDKBuildFolder=10.0, but kits ship under build\10.0.<sdk>.0. -->
+    <WindowsTargetPlatformVersion>$([Microsoft.Build.Utilities.ToolLocationHelper]::GetLatestSDKTargetPlatformVersion('Windows', '10.0'))</WindowsTargetPlatformVersion>
+    <Keyword>Win32Proj</Keyword>
+    <TargetName>bsafe_liveguard</TargetName>
+  </PropertyGroup>
+  <!-- VS 18 keeps user-mode C++ on VC\v170. The Windows Driver Kit
+       component installs WindowsKernelModeDriver10.0 under VC\v180. -->
+  <PropertyGroup>
+    <_LgPlatform Condition="'$(Platform)' != ''">$(Platform)</_LgPlatform>
+    <_LgPlatform Condition="'$(_LgPlatform)' == ''">x64</_LgPlatform>
+    <_WdkToolsetCurrent>$(VCTargetsPath)\Platforms\$(_LgPlatform)\PlatformToolsets\WindowsKernelModeDriver10.0\Toolset.props</_WdkToolsetCurrent>
+    <_WdkToolsetV170>$(MSBuildExtensionsPath)\Microsoft\VC\v170\Platforms\$(_LgPlatform)\PlatformToolsets\WindowsKernelModeDriver10.0\Toolset.props</_WdkToolsetV170>
+    <_WdkToolsetV180>$(MSBuildExtensionsPath)\Microsoft\VC\v180\Platforms\$(_LgPlatform)\PlatformToolsets\WindowsKernelModeDriver10.0\Toolset.props</_WdkToolsetV180>
+    <VCTargetsPath Condition="Exists('$(_WdkToolsetV180)') AND !Exists('$(_WdkToolsetCurrent)')">$(MSBuildExtensionsPath)\Microsoft\VC\v180\</VCTargetsPath>
+    <VCProjectVersion Condition="Exists('$(_WdkToolsetV180)') AND !Exists('$(_WdkToolsetV170)')">18.0</VCProjectVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup>
+    <_WdkToolsetProps>$(VCTargetsPath)\Platforms\$(Platform)\PlatformToolsets\WindowsKernelModeDriver10.0\Toolset.props</_WdkToolsetProps>
+    <_HaveWdk>false</_HaveWdk>
+    <_HaveWdk Condition="Exists('$(_WdkToolsetProps)')">true</_HaveWdk>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_HaveWdk)'=='true'" Label="Configuration">
+    <ConfigurationType>Driver</ConfigurationType>
+    <DriverType>WDM</DriverType>
+    <DriverTargetPlatform>Desktop</DriverTargetPlatform>
+    <PlatformToolset>WindowsKernelModeDriver10.0</PlatformToolset>
+    <TargetVersion>Windows10</TargetVersion>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'!='Debug'">false</UseDebugLibraries>
+    <CharacterSet>Unicode</CharacterSet>
+    <SignMode>Off</SignMode>
+    <EnableInf2cat>false</EnableInf2cat>
+    <SkipPackageVerification>true</SkipPackageVerification>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_HaveWdk)'!='true'" Label="Configuration">
+    <ConfigurationType>Utility</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup Condition="'$(_HaveWdk)'=='true'">
+    <!-- Keep driver outputs off the shared native OutDir so a WDK Rebuild
+         does not delete bsafe.exe / bsafe_service.exe. -->
+    <OutDir>$(BsafeArtifactRoot)\obj\native\$(MSBuildProjectName)\$(Platform)\$(Configuration)\bin\</OutDir>
+    <IntDir>$(BsafeArtifactRoot)\obj\native\$(MSBuildProjectName)\$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(_HaveWdk)'=='true'">
+    <ClCompile>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <AdditionalIncludeDirectories>$(ProjectDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>_AMD64_;AMD64;_WIN64;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>%(AdditionalDependencies);fltMgr.lib</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup Condition="'$(_HaveWdk)'=='true'">
+    <ClCompile Include="src\lgfilter.c" />
+    <ClInclude Include="include\liveguard_filter_abi.h" />
+    <Inf Include="bsafe_liveguard.inf" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+
+  <Target Name="CopySysToNativeArtifacts" AfterTargets="Build" Condition="'$(_HaveWdk)'=='true' and Exists('$(TargetPath)')">
+    <MakeDir Directories="$(BsafeArtifactRoot)\native\$(Platform)\$(Configuration)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(BsafeArtifactRoot)\native\$(Platform)\$(Configuration)\bsafe_liveguard.sys" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="WarnNoWdk" BeforeTargets="Build" Condition="'$(_HaveWdk)'!='true'">
+    <Message Text="Skipping bsafe_liveguard.sys (Windows Driver Kit / WindowsKernelModeDriver10.0 is not installed)." Importance="high" />
+  </Target>
+</Project>

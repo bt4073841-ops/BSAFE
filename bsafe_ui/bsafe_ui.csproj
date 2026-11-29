@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <Version>$(BsafeVersion)</Version>
+    <FileVersion>$(BsafeVersion)</FileVersion>
+    <InformationalVersion>$(BsafeVersion)</InformationalVersion>
+    <Company>BSAFE Software</Company>
+    <Product>BSAFE</Product>
+    <Description>BSAFE Agent</Description>
+    <Copyright>Copyright (C) BSAFE Software</Copyright>
+    <Authors>Ben Taylor</Authors>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>bsafe_ui</RootNamespace>
+    <AssemblyName>bsafe_ui</AssemblyName>
+    <ApplicationIcon>Assets\bsafe_gui.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+  </PropertyGroup>
+  <!-- Release MSI packages this folder; include the .NET 8 Windows Desktop runtime so users do not install Desktop Runtime separately. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <SelfContained>true</SelfContained>
+  </PropertyGroup>
+  <!--
+    BENDOC Task 6 phase 4: the recovery-media build is no longer
+    a compile-time variant. Both hosts ship from one project that
+    always builds as bsafe_ui.dll / bsafe_ui.exe; BsafeUiMode picks
+    the right host at runtime (CLI flag / env var / WinPE registry /
+    process-name heuristic). The PE Builder packaging renames the
+    exe to bsafe_recovery_ui.exe and stages the RecoveryMedia
+    bootstrap scripts alongside it (tools/Stage-PeBuilderBundle.ps1
+    + tools/Build-RecoveryIso.ps1). The "Release Recovery"
+    configuration is kept as a CI / IDE convenience so
+    `dotnet build -c "Release Recovery"` still works during the
+    transition; it builds identical bits to plain "Release".
+  -->
+  <ItemGroup>
+    <PackageReference Include="System.Management" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Assets\bsafe_gui.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="Assets\banner-main.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+</Project>

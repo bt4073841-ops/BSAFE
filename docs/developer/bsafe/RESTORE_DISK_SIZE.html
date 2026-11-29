@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Restore Disk Size and Output Size</title>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../../README.html">Docs index</a> / BSAFE</div>
+      <h1>Restore: Disk Size and Output Size</h1>
+      <p>Restore supports flexible output sizing as long as data fits the selected mode constraints.</p>
+
+      <h2>Modes</h2>
+      <ul>
+        <li>Volume restore</li>
+        <li>Bootable-from-C restore</li>
+        <li>Disk restore from <code>.bdm</code></li>
+      </ul>
+
+      <h2>Sizing controls</h2>
+      <ul>
+        <li><code>--out-size &lt;size&gt;</code>: explicit target image size (min constraints apply).</li>
+        <li><code>--extra-free &lt;size&gt;</code>: add free space over original (volume and bootable-from-C paths).</li>
+      </ul>
+
+      <h2>Formats</h2>
+      <ul>
+        <li><code>raw</code>, <code>img</code>, <code>iso</code>, <code>vhd</code>, <code>vhd-dynamic</code>, <code>vhdx</code>, <code>vhdx-dynamic</code></li>
+      </ul>
+      <p><code>img</code> and <code>iso</code> are raw sector images (same as <code>raw</code>) with <code>.img</code> or <code>.iso</code> extension.</p>
+      <p><strong>WIM (Windows Imaging Format)</strong> is file-based, not a sector image, so it is not a <code>--format</code> option for disk/volume restore. It can be supported by a separate path: extract files from the backup (using the same catalog and virtual volume as <code>browse</code> and <code>get</code>) and build a WIM from that file set, without creating or mounting a full disk image. A dedicated command or mode for “capture to WIM” : use the <code>export-wim</code> command (e.g. bsafe.exe export-wim --repo &lt;path&gt; --latest --out image.wim). Requires .bscat and wimgapi.dll.</p>
+
+      <h2>Common virtual disk files</h2>
+      <p>Other common virtual disk formats include <strong>VMDK</strong> (VMware), <strong>VDI</strong> (VirtualBox), and <strong>QCOW2</strong> (QEMU/KVM). Native restore to these formats is not yet supported; to use them, restore to <code>raw</code> (or <code>vhd</code>/<code>vhdx</code>) then convert with vendor tools, for example:</p>
+      <ul>
+        <li><strong>VMDK / QCOW2:</strong> <code>qemu-img convert -O vmdk image.raw image.vmdk</code> or <code>-O qcow2 image.raw image.qcow2</code></li>
+        <li><strong>VDI:</strong> <code>VBoxManage convertfromraw image.raw image.vdi</code></li>
+      </ul>
+
+      <h2>Important notes</h2>
+      <ul>
+        <li>Volume restore can shrink to minimum used-byte boundary.</li>
+        <li>Bootable-from-C cannot shrink below required boot + Windows footprint.</li>
+        <li>Disk restore supports custom out-size, but GPT/MBR patching for major size changes is a future improvement.</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

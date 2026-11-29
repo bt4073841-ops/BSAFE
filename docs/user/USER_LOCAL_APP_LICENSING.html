@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE User Guide - Local App Licensing</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / BSAFE Agent: Licensing</div>
+      <h1>BSAFE User Guide - BSAFE Agent Licensing</h1>
+      <p class="lead">Configure, activate, refresh, and troubleshoot licensing from <strong>BSAFE Agent</strong> (<strong>License</strong> in the top bar).</p>
+
+      <h2>At a glance</h2>
+      <ul>
+        <li>Confirm <strong>License server URL</strong> and <strong>License Key</strong>, then <strong>Activate</strong>.</li>
+        <li>Use <strong>Status</strong> to confirm real state.</li>
+        <li>Use <strong>Refresh</strong> for stale data.</li>
+        <li>Use <strong>Clear Cache</strong> only for machine identity/reset scenarios.</li>
+      </ul>
+
+      <h2>When to use this page</h2>
+      <ul>
+        <li>First-time activation on a machine.</li>
+        <li>Refreshing an existing activation.</li>
+        <li>Checking whether the machine is licensed.</li>
+        <li>Clearing cache after machine identity changes or imaging events.</li>
+      </ul>
+
+      <h2>Where this lives in the app</h2>
+      <p>Open the <strong>License</strong> section (top navigation). Manager connection (URL and Connection Key) is on <strong>Manage</strong>, not here. See <a href="USER_CONFIGURATOR_REFERENCE.html">local app UI map</a>.</p>
+      <figure class="doc-screenshot">
+        <img src="images/agent-license-tab.png" alt="BSAFE Agent License section" loading="lazy">
+        <figcaption><strong>License</strong> section (blur keys in your captures).</figcaption>
+      </figure>
+
+      <h2>License tab fields</h2>
+      <ul>
+        <li><strong>License server URL:</strong> licensing server endpoint (e.g. <code>https://api.example.com</code> or <code>https://example.com/license</code> if the portal uses a base path).</li>
+        <li><strong>License Key:</strong> your <code>BSAFE-...</code> activation key.</li>
+        <li><strong>Do not verify cert:</strong> dev/test only, not recommended in production. The checkbox appears only if an administrator sets <code>HKLM\SOFTWARE\bsafe\Config</code> DWORD <code>ShowLicenseDontVerifyCert</code> to a non-zero value and restarts BSAFE Agent.</li>
+      </ul>
+
+      <h2>Core actions and what they do</h2>
+      <ul>
+        <li><strong>Activate:</strong> activates this machine with the license server and key shown on the form.</li>
+        <li><strong>Refresh:</strong> renews local license state from the server.</li>
+        <li><strong>Status:</strong> reads current license status through the service.</li>
+        <li><strong>Clear Cache:</strong> clears local license cache (use sparingly; support may ask for this).</li>
+      </ul>
+
+      <h2>Safe operating order</h2>
+      <ol>
+        <li>Confirm <strong>License server URL</strong> and <strong>License Key</strong>.</li>
+        <li><strong>Activate</strong></li>
+        <li><strong>Status</strong></li>
+        <li><strong>Refresh</strong> (if needed)</li>
+      </ol>
+      <div class="section-card">
+        <strong>Recommended flow:</strong> fill URL and key, then Activate -&gt; Status -&gt; Refresh (if needed)
+      </div>
+
+      <h2>Recommended activation workflow</h2>
+      <ol>
+        <li>Fill <strong>License server URL</strong> and <strong>License Key</strong>.</li>
+        <li>Click <strong>Activate</strong>.</li>
+        <li>Click <strong>Status</strong> to confirm activation.</li>
+      </ol>
+      <p>Expected output includes a successful response and activated state details.</p>
+
+      <h2>When to use Refresh</h2>
+      <ul>
+        <li>After license plan changes on the portal/admin side.</li>
+        <li>After temporary connectivity issues.</li>
+        <li>Before raising a support ticket about stale status.</li>
+      </ul>
+
+      <h2>When to use Clear Cache</h2>
+      <ul>
+        <li>Machine was reimaged, cloned, or significantly renamed.</li>
+        <li>Support specifically asks you to clear local licensing state.</li>
+      </ul>
+      <p>After clearing cache, run <strong>Activate</strong> and then <strong>Status</strong> again.</p>
+      <div class="callout callout-important">
+        <div class="callout-title">Important</div>
+        <p>Only use Clear Cache for reprovisioning, cloning, rename, or support-directed recovery.</p>
+      </div>
+
+      <h2>Common errors and fixes</h2>
+      <ul>
+        <li><strong>Server URL is required:</strong> fill URL and retry.</li>
+        <li><strong>Connection/TLS error:</strong> verify URL and certificate chain; only use no-verify in dev/test.</li>
+        <li><strong>Seat limit reached:</strong> deactivate old machine in portal/admin, then retry activation.</li>
+        <li><strong>Unauthorized/invalid key:</strong> confirm correct key and account/tenant context.</li>
+      </ul>
+
+      <h2>What to collect for support</h2>
+      <ul>
+        <li>Time of failure.</li>
+        <li>Action used (Activate, Refresh, Status, Clear Cache).</li>
+        <li><strong>Logs</strong> tab text (copy/paste).</li>
+        <li>Server URL used (mask secrets).</li>
+      </ul>
+
+      <h2>Security guidance</h2>
+      <ul>
+        <li>Treat keys as secrets.</li>
+        <li>Prefer valid TLS certificates.</li>
+        <li>Avoid leaving no-verify enabled outside test environments.</li>
+      </ul>
+      <div class="callout callout-dev">
+        <div class="callout-title">Dev/Test only</div>
+        <p>No-verify certificate mode should be temporary and limited to non-production setups.</p>
+      </div>
+
+      <h2>Next steps</h2>
+      <ul>
+        <li>UI labels: <a href="USER_CONFIGURATOR_REFERENCE.html"><code>USER_CONFIGURATOR_REFERENCE.html</code></a></li>
+        <li>Full getting started flow: <a href="USER_GETTING_STARTED.html"><code>USER_GETTING_STARTED.html</code></a></li>
+        <li>Plans guide: <a href="USER_LOCAL_APP_PLANS.html"><code>USER_LOCAL_APP_PLANS.html</code></a></li>
+        <li>Troubleshooting guide: <a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html"><code>USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html</code></a></li>
+        <li>Portal docs: <a href="DOCUMENTATION_LICENSING_SERVER.html"><code>DOCUMENTATION_LICENSING_SERVER.html</code></a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Security Profile</title>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../../README.html">Docs index</a> / Protocol</div>
+      <h1>Security Profile</h1>
+
+      <h2>Modes</h2>
+      <ul>
+        <li><strong>dev-single-pc</strong>: allows explicit self-signed test paths.</li>
+        <li><strong>prod-hardened</strong>: no silent TLS bypass, signed artifacts expected, strict auth/audit behavior.</li>
+      </ul>
+
+      <h2>Current gaps</h2>
+      <ul>
+        <li><code>run_cli</code> remains high-risk even with allowlist controls.</li>
+        <li>Updater schema is versioned but taxonomy/conformance automation needs expansion.</li>
+        <li>Package signing enforcement is stronger candidate than SHA-256-only checks.</li>
+      </ul>
+
+      <h2>Pipe trust baseline</h2>
+      <ul>
+        <li>Allowlisted caller binaries.</li>
+        <li>Elevation/system-token checks.</li>
+        <li>Program Files path checks.</li>
+        <li>Installer default: <code>LocalIpcTrustMode=enforced</code>.</li>
+      </ul>
+
+      <h2>Required invariants</h2>
+      <ul>
+        <li>Update actions have correlation and telemetry.</li>
+        <li>Admin/update writes are authenticated and role checked.</li>
+        <li>Rollback path is clear and testable.</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

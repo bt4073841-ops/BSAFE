@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE Linux recovery ISO (live USB)</title>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../../README.html">Docs index</a> &nbsp;|&nbsp; <a href="../index.html">Developer</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../../README.html">Docs index</a> / <a href="../index.html">Developer</a> / BSAFE / Linux recovery</div>
+      <h1>BSAFE Linux recovery (live ISO)</h1>
+      <p class="lead">End-to-end documentation for the <strong>recovery-linux</strong> live image: Ubuntu- or Debian-based ISO with Wi‑Fi, a localhost web console, <code>bsafe-recovery</code>, and a text <code>dialog</code> fallback. Use this when you need Linux drivers and firmware (especially wireless) instead of or alongside <a href="PE_RECOVERY.html">WinPE recovery</a>.</p>
+      <p style="color:#9ca3af;font-size:0.95rem;">Canonical source tree: repo <code>recovery-linux/</code>. This HTML guide mirrors and expands <code>recovery-linux/README.md</code>. Strategic port notes: <a href="RECOVERY_LINUX_PORT.md">RECOVERY_LINUX_PORT.md</a>.</p>
+
+      <nav aria-label="On this page" style="background:#111827;border:1px solid #1f2937;border-radius:8px;padding:1rem 1.25rem;margin:1.5rem 0;">
+        <strong style="color:#e5e7eb;">Contents</strong>
+        <ul style="margin:0.5rem 0 0;padding-left:1.25rem;color:#9ca3af;">
+          <li><a href="#compare">Linux ISO vs WinPE</a></li>
+          <li><a href="#layout">Repository layout</a></li>
+          <li><a href="#build">Building the ISO</a></li>
+          <li><a href="#usb">Writing USB (Linux and Windows)</a></li>
+          <li><a href="#boot">Boot, sessions, and look</a></li>
+          <li><a href="#webui">Web recovery console</a></li>
+          <li><a href="#api">Local API and security</a></li>
+          <li><a href="#paths">Drive letters and path display</a></li>
+          <li><a href="#systemd">systemd units and shutdown</a></li>
+          <li><a href="#power">Power button, halt, and GUI teardown</a></li>
+          <li><a href="#network">Network and Wi‑Fi</a></li>
+          <li><a href="#storage">Disks, NTFS, and diagnostics tables</a></li>
+          <li><a href="#cli"><code>bsafe-recovery</code> CLI</a></li>
+          <li><a href="#env">Environment variables</a></li>
+          <li><a href="#trouble">Troubleshooting</a></li>
+          <li><a href="#maintainer">Maintainer checklist</a></li>
+        </ul>
+      </nav>
+
+      <h2 id="compare">Linux ISO vs WinPE</h2>
+      <table>
+        <thead><tr><th>Topic</th><th>WinPE (<a href="PE_RECOVERY.html">PE guide</a>)</th><th>Linux live ISO</th></tr></thead>
+        <tbody>
+          <tr><td>Graphical UI</td><td><code>bsafe_recovery_ui.exe</code> (WPF)</td><td>Web app in kiosk browser at <strong>127.0.0.1:8765</strong> (no WPF on Linux)</td></tr>
+          <tr><td>Recovery binary</td><td><code>bsafe_recovery.exe</code></td><td><code>bsafe-recovery</code> (C++, <code>bsafe_recovery_linux/</code>)</td></tr>
+          <tr><td>Wi‑Fi</td><td>Not in default PE stack</td><td><strong>iwd</strong>, firmware metapackages, in-UI and shell tools</td></tr>
+          <tr><td>USB from Windows</td><td>ADK + <code>Build-RecoveryIso.ps1</code></td><td>Build ISO in WSL/Linux, flash with Rufus or <code>dd</code></td></tr>
+          <tr><td>UEFI</td><td>Typical PC firmware boot</td><td>Hybrid ISO + embedded EFI boot image (<code>isohybrid -u</code>); Secure Boot not Microsoft-signed by default</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="layout">Repository layout</h2>
+      <p>Everything for this product lives under one tree; subfolders are not separate products.</p>
+      <table>
+        <thead><tr><th>Path</th><th>Role</th></tr></thead>
+        <tbody>
+          <tr><td><code>recovery-linux/build/</code></td><td><code>build-debian-live.sh</code>, live-build <strong>hooks</strong>, chroot <strong>includes</strong> merged into the squashfs</td></tr>
+          <tr><td><code>recovery-linux/recovery-webui/</code></td><td>Python stdlib HTTP server + static HTML/CSS/JS; staged on ISO as <code>/opt/bsafe-recovery-web</code></td></tr>
+          <tr><td><code>recovery-linux/assets/</code></td><td>Optional <code>banner-main.png</code> (else build copies from <code>bsafe_ui/Assets/</code>)</td></tr>
+          <tr><td><code>bsafe_recovery_linux/</code> (repo root)</td><td>CMake builds <code>bsafe-recovery</code>; invoked during <code>build-debian-live.sh</code></td></tr>
+          <tr><td><code>recovery-linux/install-build-deps.sh</code></td><td>One-shot apt install for build hosts (WSL/Ubuntu/Debian)</td></tr>
+          <tr><td><code>recovery-linux/Build-FromWindows.ps1</code></td><td>Runs build inside WSL, copies <code>.iso</code> to <code>dist/</code></td></tr>
+          <tr><td><code>recovery-linux/build-live-iso.sh</code></td><td>Preflight, rsync from drvfs to <code>/tmp</code> when needed, then <code>sudo ./build/build-debian-live.sh</code></td></tr>
+          <tr><td><code>recovery-linux/build/write-usb.sh</code></td><td><code>dd</code> hybrid ISO to whole disk, then a FAT <strong>BSAFE</strong> data folder in leftover space</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="build">Building the ISO</h2>
+      <h3>Requirements</h3>
+      <ul>
+        <li><strong>Host:</strong> Debian 12+ or Ubuntu 22.04+ (native, VM, or WSL2). Match distro family to target live (Ubuntu host for Ubuntu live, Debian for Debian) so glibc matches the staged <code>bsafe-recovery</code>.</li>
+        <li><strong>Tools:</strong> <code>live-build</code>, <code>debootstrap</code>, <code>squashfs-tools</code>, <code>xorriso</code>, isolinux/syslinux as needed. Use <code>sudo bash recovery-linux/install-build-deps.sh</code> once.</li>
+        <li><strong>Root:</strong> <code>lb build</code> runs in chroot; use a real TTY or passwordless sudo for automation.</li>
+        <li><strong>WSL:</strong> Prefer repo on Linux filesystem (<code>~/src/BSAFE</code>), not <code>/mnt/d/...</code> (slow/metadata issues). Copy ISO out via <code>/mnt/d/...</code> or <code>\\wsl$\…</code>.</li>
+      </ul>
+      <h3>Commands (reference)</h3>
+      <pre>cd recovery-linux/build
+sudo ./build-debian-live.sh</pre>
+      <p>Windows (WSL): <code>powershell -File recovery-linux\Build-FromWindows.ps1</code> or <code>bash recovery-linux/build-live-iso.sh</code>. Optional <code>export BSAFE_COPY_ISO_TO_WINDOWS=/mnt/d/BSAFE/dist</code>.</p>
+      <h3>Cache and iteration knobs</h3>
+      <table>
+        <thead><tr><th>Variable</th><th>Effect</th></tr></thead>
+        <tbody>
+          <tr><td><code>BSAFE_LB_APT_CACHE_DIR</code></td><td>Default persistent apt pool under <code>/var/cache/bsafe-live-build</code> (symlinked as <code>work/live-build/cache</code>). Set to <code>none</code> to keep cache only inside work tree.</td></tr>
+          <tr><td><code>BSAFE_LB_KEEP_WORK=1</code></td><td>Keep <code>work/live-build</code> between runs for faster incremental <code>lb build</code>.</td></tr>
+          <tr><td><code>BSAFE_LB_CACHE_STAGES</code></td><td>Optional; passed to <code>lb config --cache-stages</code> (large on disk).</td></tr>
+          <tr><td><code>BSAFE_BOOT_THEME=1</code></td><td>Quieter themed boot (<code>noplymouth loglevel=3 systemd.show_status=no</code>) once boot path is stable.</td></tr>
+          <tr><td><code>BSAFE_SAFE_GRAPHICS_DEFAULT=1</code></td><td>Adds <code>nomodeset</code> to the default live entry (QEMU/safe-graphics baseline).</td></tr>
+          <tr><td><code>BSAFE_LIVE_BOOT_VERBOSE=1</code></td><td>Raises loglevel and forces <code>systemd.show_status=yes</code> for boot debugging.</td></tr>
+          <tr><td><code>BSAFE_BOOTAPPEND_EXTRA</code></td><td>Extra kernel cmdline tokens (e.g. <code>nomodeset</code>, <code>acpi_osi=Linux</code>).</td></tr>
+          <tr><td><code>BSAFE_LIVE_DISTRIBUTION</code></td><td>Override live base (e.g. <code>bookworm</code> on Ubuntu host only if live-build is new enough).</td></tr>
+        </tbody>
+      </table>
+      <h3>Ubuntu 24.04 live-build quirks</h3>
+      <p>The build script patches isolinux paths, <code>lb_binary_syslinux</code> (noble gfxboot/rsvg issues), forces <code>live-boot</code> + <code>systemd</code> init, seeds real isolinux binaries, and builds a small FAT <strong>efiboot.img</strong> for UEFI. Details are in <code>recovery-linux/README.md</code>.</p>
+
+      <h2 id="usb">Writing USB (Linux and Windows)</h2>
+      <ul>
+        <li><strong>Linux:</strong> Identify <strong>whole disk</strong> with <code>lsblk</code> (e.g. <code>/dev/sdb</code>, not <code>/dev/sdb1</code>). Run <code>sudo ./write-usb.sh /path/to.iso /dev/sdX</code> and confirm the path when prompted.</li>
+        <li><strong>Windows:</strong> Copy the <code>.iso</code> to a Windows folder, use <a href="https://rufus.ie/">Rufus</a>. Try ISO mode first; if GRUB cannot find <code>/live/vmlinuz</code>, try DD mode or rebuild with current EFI hook. <strong>Secure Boot</strong> may need to be off unless you sign loaders.</li>
+      </ul>
+
+      <h2 id="boot">Boot, sessions, and look</h2>
+      <ul>
+        <li><strong>Account:</strong> <code>user</code> (passwordless sudo is not required for normal recovery UI; power actions use polkit + logind).</li>
+        <li><strong>Graphics:</strong> Often <strong>tty7</strong> (<kbd>Alt</kbd>+<kbd>F7</kbd>). Text consoles <kbd>Alt</kbd>+<kbd>F1</kbd>…<kbd>F6</kbd>.</li>
+        <li><strong>Early boot:</strong> Live kernel cmdline defaults to <code>noplymouth loglevel=5 systemd.show_status=auto</code> (no Plymouth, no <code>splash</code>, status kept visible). Optional build knob <code>BSAFE_BOOT_THEME=1</code> switches to <code>noplymouth loglevel=3 systemd.show_status=no</code> for a quieter themed path; <code>BSAFE_SAFE_GRAPHICS_DEFAULT=1</code> adds <code>nomodeset</code> to the default entry; and <code>BSAFE_LIVE_BOOT_VERBOSE=1</code> forces max diagnostics. The chroot hook purges <code>plymouth*</code> packages and rebuilds initramfs. Branding is the BIOS/UEFI menu background; after login, the browser opens <code>http://127.0.0.1:8765/boot-splash</code> first (slow ring around the shield, human-readable lines from <code>/api/boot-status</code>, then redirect to <code>/</code>). The ISO build replaces stock isolinux <code>stdmenu.cfg</code> / menu title with BSAFE colors and rasterises <code>splash.svg</code> for isolinux <code>MENU BACKGROUND</code> and UEFI <code>efiboot.img</code>.</li>
+        <li><strong>Stack:</strong> <strong>LightDM</strong> autologins <code>user</code> into the <strong>bsafe-recovery</strong> X session (<code>bsafe-recovery.desktop</code> → <code>bsafe-lightdm-session</code> → <code>openbox-session</code>), not the stock <code>openbox</code> session (avoids Ubuntu&rsquo;s <code>/etc/X11/Xsession</code> glue). <code>/var/lib/AccountsService/users/user</code> pins <code>XSession=bsafe-recovery</code> so LightDM does not ignore <code>autologin-session</code> in favour of AccountsService. <code>/etc/xdg/openbox/autostart</code> runs <code>bsafe-openbox-autostart</code> and the wmctrl loop under <code>nohup … &amp;</code> (not a blocking <code>wait</code>), because <code>openbox-autostart</code> must finish before Openbox starts. <code>~/.xsession</code> still runs <code>bsafe-nodm-xsession</code> for <code>startx</code>-style use only. Browser order: Chromium when installed as a real .deb, else Epiphany in <strong>application-mode</strong>, else Firefox kiosk, else Chrome, else xterm + <code>bsafe-recovery-menu</code>; the first URL is <code>/boot-splash</code>.</li>
+        <li><strong>Branding:</strong> Blue root <code>#1a4a78</code> (splash-aligned), Openbox theme <strong>Bsafe</strong>, Chromium <code>--app</code> or Epiphany application-mode for an app-like window.</li>
+        <li><strong>GRUB:</strong> Hook <code>0810-bsafe-grub-menu.binary</code> strips stock failsafe / safe-graphics blocks so the ISO does not advertise a second recovery line. The embedded UEFI <code>efiboot.img</code> from <code>0800-bsafe-efibootimg.binary</code> is a single <code>menuentry</code> with <code>timeout=0</code> and <code>timeout_style=hidden</code> (optional full-screen splash). For difficult panels or GPUs, rebuild with <code>BSAFE_BOOTAPPEND_EXTRA='nomodeset'</code> or <code>BSAFE_SAFE_GRAPHICS_DEFAULT=1</code> on that same default cmdline.</li>
+      </ul>
+
+      <h2 id="webui">Web recovery console</h2>
+      <ul>
+        <li><strong>URL:</strong> Served only on loopback: <code>http://127.0.0.1:8765/</code> (kiosk opens this automatically; operators normally never type it).</li>
+        <li><strong>Tabs:</strong> Recover (list, repo-preview, browse, get, restore, verify), Diagnostics (IP table, disks/volumes, raw lsblk, journal, Wi‑Fi), Network (Ethernet, Wi‑Fi hints, advanced SMB mount examples), About (version, CLI help).</li>
+        <li><strong>Output panel:</strong> Footer shows CLI stdout/stderr for operations; localhost service URLs are scrubbed from displayed text for a cleaner app-like feel.</li>
+        <li><strong>Shut down / Restart:</strong> Confirms, then full-screen &ldquo;Shutting down&hellip;&rdquo; / &ldquo;Restarting&hellip;&rdquo; overlay before calling the API so the UI does not flash garbage while systemd halts.</li>
+      </ul>
+
+      <h2 id="api">Local API and security</h2>
+      <ul>
+        <li><strong>Process model:</strong> <code>server.py</code> listens on <code>127.0.0.1</code> (override with <code>BSAFE_RECOVERY_WEB_BIND</code>). It does <strong>not</strong> spawn a shell; it builds argv and runs <code>/usr/bin/bsafe-recovery</code> (or <code>BSAFE_RECOVERY_BIN</code>).</li>
+        <li><strong>POST</strong> <code>/api/v1/run</code> with JSON <code>{ "op": "…", "params": { … } }</code>. Special ops: <code>poweroff</code>, <code>reboot</code> (see below).</li>
+        <li><strong>GET</strong> helpers: <code>/api/health</code>, <code>/api/boot-status</code> (boot splash lines), <code>/api/v1/system/drives</code>, <code>/api/v1/system/ip-addrs</code>, <code>/api/v1/system/lsblk</code>, <code>/api/v1/system/journal</code>, <code>/api/v1/system/wifi</code>, etc.</li>
+        <li><strong>Paths:</strong> Output roots for <code>--out</code> are constrained (e.g. <code>/tmp</code>, <code>/home</code>, <code>/mnt</code>, <code>/media</code>); see <code>server.py</code> <code>OUT_ROOTS</code>.</li>
+      </ul>
+
+      <h2 id="paths">Drive letters and path display</h2>
+      <p>The live session maps mounted volumes to <strong>C:</strong> (root <code>/</code>), then <strong>D:</strong>, <strong>E:</strong>, … for other mounts so operators can type Windows-style paths in the web UI and CLI display.</p>
+      <ul>
+        <li><strong>Server:</strong> <code>host_drive_maps()</code> reads mounts via <code>lsblk</code>, skips snap/proc/sys noise, assigns letters.</li>
+        <li><strong>UI:</strong> JavaScript rewrites <strong>path-like</strong> segments in CLI output to backslashes and drive letters, while preserving real <code>http://</code>, <code>https://</code>, <code>file://</code>, <code>smb://</code>, etc.</li>
+        <li><strong>Snapshot paths</strong> inside NTFS catalogs are shown as <code>C:\Users\…</code> style (volume-relative).</li>
+        <li><strong>Diagnostics table:</strong> Columns include Windows-style labels (<strong>Disk 0</strong>, <strong>Partition 1</strong>), friendly filesystem names (<strong>NTFS</strong>, FAT, exFAT), GPT/MBR, media type, and drive letter + mapped path.</li>
+      </ul>
+
+      <h2 id="systemd">systemd units and shutdown</h2>
+      <table>
+        <thead><tr><th>Unit</th><th>Role</th></tr></thead>
+        <tbody>
+          <tr><td><code>bsafe-recovery-web.service</code></td><td>Runs <code>python3 /opt/bsafe-recovery-web/server.py</code> as <code>user</code> on loopback; <code>Type=simple</code>. Starts after <code>local-fs</code> (not <code>network.target</code>) and before <code>lightdm</code>.</td></tr>
+          <tr><td><code>lightdm.service</code></td><td>Autologin <code>user</code> into Openbox. Drop-in <code>ExecStartPre</code> runs <code>bsafe-wait-recovery-web.sh</code> so <code>/api/health</code> responds before the display manager starts X.</td></tr>
+          <tr><td><code>bsafe-boot-milestones.service</code></td><td>After the web unit; appends lines to <code>/run/bsafe-boot.log</code> (0644) and uses HTTP health checks so text matches a live listener.</td></tr>
+          <tr><td><code>bsafe-graphical-vt.service</code></td><td>Hints graphical session on appropriate VT.</td></tr>
+          <tr><td><code>bsafe-wifi-stack.service</code></td><td>Sole boot owner of Wi‑Fi: drivers, wait for <code>wl*</code>, then <code>systemctl start iwd</code>. Do not enable <code>iwd.service</code> at boot.</td></tr>
+          <tr><td><code>iwd.service</code></td><td>Wi‑Fi daemon, started by the stack. Web UI is an <code>iwctl</code> client only.</td></tr>
+          <tr><td><code>bsafe-gui-teardown.service</code></td><td><strong>Oneshot</strong> ordered <strong>before</strong> <code>systemd-poweroff.service</code> / halt / reboot: stops <code>lightdm</code>, kills Chromium/Epiphany/Firefox/WebKit children so blank &ldquo;restore session&rdquo; windows do not appear during power-off. Stdout/stderr discarded (no extra terminal).</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="power">Power button, halt, and GUI teardown</h2>
+      <ul>
+        <li><strong>Web UI:</strong> <code>busctl</code> calls org.freedesktop.login1 <strong>PowerOff</strong> / <strong>Reboot</strong> with non-interactive flag. Polkit rule <code>/etc/polkit-1/rules.d/99-bsafe-recovery.rules</code> allows user <code>user</code> to invoke these without a password dialog.</li>
+        <li><strong>Physical power key:</strong> <code>/etc/systemd/logind.conf.d/bsafe.conf</code> sets <code>HandlePowerKey=poweroff</code>, ignores suspend/hibernate/lid by default for predictable recovery behavior, and sets <code>PowerKeyIgnoreInhibited=yes</code> (and related) so inhibitors do not block the key on this kiosk image.</li>
+        <li><strong>Equivalence:</strong> This is the same shutdown transaction as <code>systemctl poweroff</code> / <code>shutdown -h now</code> on typical PC setups; the GUI teardown unit runs for all of those paths.</li>
+      </ul>
+
+      <h2 id="network">Network and Wi‑Fi</h2>
+      <ul>
+        <li>Packages: <strong>iwd</strong>, <strong>iw</strong>, <strong>rfkill</strong>, <strong>openssh-client</strong>, <strong>cifs-utils</strong> (SMB mount before <code>--repo</code> on a path).</li>
+        <li>Web <strong>Network</strong> tab scans once on open, then polls status only. Chips show connected / associated / iwd / driver. Ethernet DHCP is listed on the Addresses card when a cable is in.</li>
+        <li>Graphical shell is an undecorated full-screen WebKit kiosk (Chromium/Firefox fallback). Capture-float stays a small decorated window.</li>
+        <li>Advanced: text console <code>iwctl</code> flow is documented in the web UI for environments without a working graphical stack.</li>
+      </ul>
+
+      <h2 id="storage">Disks, NTFS, and diagnostics</h2>
+      <ul>
+        <li><strong>NTFS:</strong> <code>ntfs-3g</code> and <code>fuse3</code> for FUSE read/write and <code>ntfsfix</code> / <code>mount.ntfs-3g</code>. Kernel <strong>ntfs3</strong> is also available; mount with <code>-t ntfs3</code> if you prefer the in-kernel driver.</li>
+        <li><strong>Other tools:</strong> <code>parted</code>, <code>gdisk</code>, <code>dosfstools</code>, <code>exfatprogs</code>, <code>cryptsetup-bin</code>, <code>nvme-cli</code>, <code>smartmontools</code>, <code>rsync</code>, etc. (see package list in <code>build-debian-live.sh</code>).</li>
+        <li><strong>Firmware:</strong> Debian: <code>firmware-linux</code> + non-free-firmware; Ubuntu: <code>linux-firmware</code> metapackage. Review redistribution policy before shipping to customers.</li>
+      </ul>
+
+      <h2 id="cli"><code>bsafe-recovery</code> CLI</h2>
+      <p>Same logical operations as the web UI: <code>list</code>, <code>repo-preview</code>, <code>browse</code> (with <code>--list-dir</code> for the GUI), <code>get</code>, <code>restore</code>, <code>verify</code>, <code>version</code>, <code>help</code>. Encrypted repos and dangerous targets may need <code>--password</code> or explicit erase flags; see <code>bsafe-recovery help</code> on the live system.</p>
+      <p>Example file extract (shell):</p>
+      <pre>bsafe-recovery get --repo /mnt/r --manifest host-….bsm --path '\Users\you\file.txt' --out /tmp/out.bin</pre>
+
+      <h2 id="env">Environment variables (live / server)</h2>
+      <table>
+        <thead><tr><th>Variable</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td><code>BSAFE_RECOVERY_WEB_BIND</code></td><td>Listen address (default <code>127.0.0.1</code>).</td></tr>
+          <tr><td><code>BSAFE_RECOVERY_WEB_PORT</code></td><td>Port (default <code>8765</code>).</td></tr>
+          <tr><td><code>BSAFE_RECOVERY_BIN</code></td><td>Override path to <code>bsafe-recovery</code>.</td></tr>
+          <tr><td><code>CHROMIUM_EXTRA_FLAGS</code></td><td>Appended to Chromium/Chromium-browser/Google Chrome launch (e.g. <code>--no-sandbox</code> for experiments).</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="trouble">Troubleshooting</h2>
+      <ul>
+        <li><strong>Black screen after GRUB:</strong> Often GPU/framebuffer; rebuild with <code>BSAFE_LIVE_BOOT_VERBOSE=1</code> and <code>BSAFE_BOOTAPPEND_EXTRA='nomodeset'</code> (or <code>BSAFE_SAFE_GRAPHICS_DEFAULT=1</code>), try an external display, see README Dell/Optimus notes.</li>
+        <li><strong>X comes up but no browser:</strong> Check Ubuntu Firefox snap issue (image uses Epiphany/Chromium instead). Verify <code>curl -sS http://127.0.0.1:8765/api/health</code> on tty1; <code>systemctl status bsafe-recovery-web.service</code>.</li>
+        <li><strong>Epiphany/WebKit blank:</strong> Image sets software GL and WebKit env vars in <code>bsafe-openbox-autostart</code>; <code>WEBKIT_FORCE_SANDBOX=0</code> for Epiphany.</li>
+        <li><strong>Build failures:</strong> Clean <code>work/live-build</code>, clear <code>/var/cache/bsafe-live-build</code> if apt pool corrupt; ensure Python patch script present for noble isolinux.</li>
+      </ul>
+
+      <h2 id="maintainer">Maintainer checklist (shipping an ISO)</h2>
+      <table>
+        <thead><tr><th>Area</th><th>Check</th></tr></thead>
+        <tbody>
+          <tr><td>glibc</td><td>Build host distro family matches live target.</td></tr>
+          <tr><td>OpenSSL</td><td>Linux binary linked with libcrypto for full verify when desired; build script warns if missing.</td></tr>
+          <tr><td>Hook <code>9999-bsafe.chroot</code></td><td>Enables <strong>bsafe-wifi-stack</strong> (not iwd), bsafe-recovery-web, bsafe-boot-milestones, <strong>bsafe-gui-teardown</strong>, lightdm, bsafe-graphical-vt; removes/disables nodm if present; chmods scripts; strips <code>\r</code> from BSAFE systemd fragments and sbin scripts; dconf for Epiphany.</td></tr>
+          <tr><td>Web parity</td><td><code>app.js</code> ops match <code>server.py</code> <code>build_argv</code> (including <code>.bdm</code> manifests).</td></tr>
+          <tr><td>UEFI</td><td>Binary hook <code>0800-bsafe-efibootimg.binary</code> and hybrid <code>-u</code> options present in config.</td></tr>
+          <tr><td>Line endings</td><td>Hooks/includes use LF; build strips CR if copied from Windows.</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Related documentation</h2>
+      <ul>
+        <li><a href="PE_RECOVERY.html">WinPE / PE recovery</a> (WPF UI, ADK, <code>Build-RecoveryIso.ps1</code>)</li>
+        <li><a href="RECOVERY_LINUX_PORT.md">Linux recovery port</a> (strategy, parity phases, architecture sketch)</li>
+        <li>Repository: <code>recovery-linux/README.md</code> (long-form build and boot notes)</li>
+        <li>User-oriented WinPE USB doc: <a href="../../user/USER_RECOVERY_USB_WINPE_SETUP.html">Recovery USB (WinPE)</a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &copy; 2026 . All rights reserved.</footer>
+</body>
+</html>

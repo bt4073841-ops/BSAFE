@@ -1,0 +1,384 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package
+      Name="BSAFE Software"
+      Language="1033"
+      Version="$(var.BSAFE_VERSION)"
+      Manufacturer="BSAFE"
+      UpgradeCode="5888B865-6A70-4532-9398-10C6BE5AB430"
+      Scope="perMachine"
+      InstallerVersion="500">
+    <!-- Install args: LICENSE_SERVER_URL, MANAGER_SERVER_URL, MANAGER_JOIN_KEY, optional MANAGER_PAIRING_SECRET (when Manager uses pairing-required), MANAGER_SKIP_CERT_VERIFY. -->
+    <Property Id="LICENSE_SERVER_URL" Secure="yes" />
+    <Property Id="MANAGER_SERVER_URL" Secure="yes" />
+    <Property Id="MANAGER_JOIN_KEY" Secure="yes" />
+    <Property Id="MANAGER_PAIRING_SECRET" Secure="yes" />
+    <Property Id="MANAGER_JOIN" Value="2" Secure="yes" />
+    <Property Id="MANAGER_SKIP_CERT_VERIFY" Secure="yes" />
+    <!-- MSIFASTINSTALL=3: skip restore point (1) + only file costing (2). Speeds up "Computing space requirements" and install. Win7+ / WinInstaller 5.0+. -->
+    <Property Id="MSIFASTINSTALL" Value="3" />
+    <!-- License portal removed: do not default LICENSE_SERVER_URL to  -->
+    <!-- Do NOT default MANAGER_SERVER_URL or MANAGER_SKIP_CERT_VERIFY before AppSearch.
+         CostInitialize runs before AppSearch in the execute sequence; seeding MANAGER_SERVER_URL
+         from LICENSE_SERVER_URL here left MANAGER non-empty so SetMgrUrlFromExisting never ran,
+         and cmpManagerConfigUpgrade rewrote HKLM\...\ManagerServerUrl with the license server
+         (e.g. ) instead of the real Manager URL. Same for skip-cert:
+         defaulting MANAGER_SKIP_CERT_VERIFY=0 before AppSearch blocked SetMgrSkipCertFromExisting. -->
+    <!-- Registry searches for config existence removed: the config-default components are now
+         unconditional to prevent values being lost on MajorUpgrade. -->
+    <!-- Upgrade preserves user data: backup plans (stored in each repo), destinations (HKLM\SOFTWARE\bsafe\Destinations), default backup path (HKLM\SOFTWARE\bsafe\RecoveryInfo), and config (ManagerServerUrl, ReportEmail*, etc. under Config). Only InstalledVersion and ConfigSchemaVersion are updated by the installer. Do not add components that remove or overwrite RecoveryInfo or Destinations. -->
+    <!-- Detect existing BSAFE installation and version for Install/Upgrade/Remove choice and grey-out logic. Bitness=always64 so we read the same 64-bit key our install writes. -->
+    <Property Id="BSAFE_CURRENT_INSTALL_EXISTS">
+      <RegistrySearch Id="SearchBsafeInstalled" Root="HKLM" Key="Software\bsafe" Name="Installed" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="BSAFE_INSTALLED_VERSION">
+      <RegistrySearch Id="SearchBsafeInstalledVersion" Root="HKLM" Key="Software\bsafe\Config" Name="InstalledVersion" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="BSAFE_INSTALLED_PRODUCT_CODE">
+      <RegistrySearch Id="SearchBsafeProductCode" Root="HKLM" Key="Software\bsafe\Installer" Name="ProductCode" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="EXISTING_MANAGER_URL">
+      <RegistrySearch Id="SearchExistingManagerUrl" Root="HKLM" Key="Software\bsafe\Config" Name="ManagerServerUrl" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="EXISTING_MANAGER_KEY">
+      <RegistrySearch Id="SearchExistingManagerKey" Root="HKLM" Key="Software\bsafe\Config" Name="ManagerApiKey" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="EXISTING_MANAGER_SKIP_CERT">
+      <RegistrySearch Id="SearchExistingMgrSkipCert" Root="HKLM" Key="Software\bsafe\Config" Name="ManagerSkipCertVerify" Type="raw" Bitness="always64" />
+    </Property>
+    <!-- Service-config defaults that survive upgrades.
+         Each Property declares the install-time fallback (the value used on
+         a fresh install). The nested RegistrySearch overrides the Property
+         value with the existing registry value if one is already present.
+         The cmpServiceConfigDefaults / cmpLocalIpcTrustModeDefault components
+         then write [Property] back to the registry, which is a no-op rewrite
+         on upgrade and a default-seed on first install. -->
+    <Property Id="BSAFE_UPDATE_CHANNEL" Value="stable">
+      <RegistrySearch Id="SearchExistingUpdateChannel" Root="HKLM" Key="Software\bsafe\Config" Name="UpdateChannel" Type="raw" Bitness="always64" />
+    </Property>
+    <!-- W3.15: default to authenticode+sha256 (publisher trust + content
+         integrity), not sha256-only. sha256-only proves "matches the
+         manifest the manager sent", but says nothing about who built
+         the binary, so a compromised manager could push any MSI of its
+         choosing. Operators who need to override (e.g. internal CA-only
+         deployments) can downgrade via:
+           reg add HKLM\Software\bsafe\Config /v SigningPolicy /t REG_SZ /d sha256-required
+         The "none" value is rejected at runtime in release builds. -->
+    <Property Id="BSAFE_SIGNING_POLICY" Value="authenticode+sha256">
+      <RegistrySearch Id="SearchExistingSigningPolicy" Root="HKLM" Key="Software\bsafe\Config" Name="SigningPolicy" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="BSAFE_SERVICE_FAILURE_ENABLED" Value="1">
+      <RegistrySearch Id="SearchExistingSvcFailureEnabled" Root="HKLM" Key="Software\bsafe\Config" Name="ServiceFailureActionsEnabled" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="BSAFE_SERVICE_FAILURE_DELAY" Value="60">
+      <RegistrySearch Id="SearchExistingSvcFailureDelay" Root="HKLM" Key="Software\bsafe\Config" Name="ServiceFailureRestartDelaySec" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="BSAFE_LOCAL_IPC_TRUST_MODE" Value="enforced">
+      <RegistrySearch Id="SearchExistingLocalIpcTrustMode" Root="HKLM" Key="Software\bsafe\Config" Name="LocalIpcTrustMode" Type="raw" Bitness="always64" />
+    </Property>
+    <!-- BSAFE_UPGRADE_DISABLED is set only when there is no prior install (meaning "not an upgrade scenario" for choice UI). Name is historical; it does not mean "upgrade is forbidden" when a product is already installed. -->
+    <SetProperty Id="BSAFE_UPGRADE_DISABLED" Value="1" After="AppSearch" Sequence="both"
+      Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
+    <Property Id="BSAFE_CHOICE" Value="1" />
+    <Property Id="BSAFE_DO_REMOVE" Value="0" />
+    <!-- BSAFE_CHOICE default for start page: 1=Install, 2=Upgrade, 3=Remove -->
+    <SetProperty Id="BSAFE_CHOICE" Value="1" After="AppSearch" Sequence="both" Action="SetBSAFE_CHOICE_Install"
+      Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
+    <!-- Remove (3) is set only by the Remove button on BsafeChoiceDlg, not here: BSAFE_UPGRADE_DISABLED is only set when no install exists, so "exists AND upgrade disabled" was never true. -->
+    <SetProperty Id="BSAFE_CHOICE" Value="2" After="AppSearch" Sequence="both" Action="SetBSAFE_CHOICE_Upgrade"
+      Condition="BSAFE_CURRENT_INSTALL_EXISTS AND NOT BSAFE_UPGRADE_DISABLED" />
+    <!-- Pre-populate manager properties from existing config (survives MajorUpgrade) -->
+    <SetProperty Id="MANAGER_SERVER_URL" Value="[EXISTING_MANAGER_URL]" After="AppSearch" Sequence="both" Action="SetMgrUrlFromExisting"
+      Condition="MANAGER_SERVER_URL = &quot;&quot; AND EXISTING_MANAGER_URL" />
+    <!-- Fresh / standalone: only after AppSearch, if no Manager URL in registry and property still empty, use license server default. -->
+    <!-- Manager removed: do not seed ManagerServerUrl from LICENSE_SERVER_URL -->
+    <SetProperty Id="MANAGER_JOIN_KEY" Value="[EXISTING_MANAGER_KEY]" After="AppSearch" Sequence="both" Action="SetMgrKeyFromExisting"
+      Condition="MANAGER_JOIN_KEY = &quot;&quot; AND EXISTING_MANAGER_KEY" />
+    <SetProperty Id="MANAGER_SKIP_CERT_VERIFY" Value="1" After="AppSearch" Sequence="both" Action="SetMgrSkipCertFromExisting"
+      Condition="MANAGER_SKIP_CERT_VERIFY = &quot;&quot; AND EXISTING_MANAGER_SKIP_CERT = &quot;#1&quot;" />
+    <SetProperty Id="MANAGER_SKIP_CERT_VERIFY" Value="0" After="AppSearch" Sequence="execute" Action="SetMgrSkipCertDefaultZero"
+      Condition="MANAGER_SKIP_CERT_VERIFY = &quot;&quot;" />
+    <!-- UI defaults for MANAGER_JOIN radio button (Property table keeps 2 for silent install safety) -->
+    <!-- Server Core and similar "Server Core" SKUs: omit WPF GUI + self-contained runtime from the install (smaller footprint; use bsafe.exe / service). Override: msiexec ... BSAFE_INSTALL_AGENT_GUI=1 -->
+    <Property Id="BSAFE_INSTALL_AGENT_GUI" Secure="yes" />
+    <Property Id="BSAFE_WINDOWS_INSTALLATION_TYPE">
+      <RegistrySearch Id="SearchWindowsInstallationType" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion" Name="InstallationType" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="0" After="AppSearch" Sequence="ui" Action="BsafeHideLaunchOnHeadless"
+      Condition="BSAFE_WINDOWS_INSTALLATION_TYPE = &quot;Server Core&quot; AND BSAFE_INSTALL_AGENT_GUI &lt;&gt; &quot;1&quot;" />
+    <WixVariable Id="WixUILicenseRtf" Value="resources\license.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="resources\bannrbmp.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="resources\background.bmp" />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <UI>
+      <TextStyle Id="BsafeTitleFont" FaceName="Tahoma" Size="12" Bold="yes" Red="135" Green="206" Blue="250" />
+      <TextStyle Id="BsafeWarnFont" FaceName="Tahoma" Size="8" Bold="yes" Red="220" Green="38" Blue="38" />
+      <UIRef Id="BsafeFriendlyProgressText" />
+      <ProgressText Action="CA_KillUI" Message="Closing BSAFE Agent" Template=" " />
+      <ProgressText Action="CA_KillCLI" Message="Closing BSAFE CLI" Template=" " />
+      <ProgressText Action="StopServices" Message="Stopping BSAFE services. Please wait." Template=" " />
+      <ProgressText Action="StartServices" Message="Starting BSAFE services. Please wait." Template=" " />
+      <ProgressText Action="DeleteServices" Message="Removing BSAFE services. Please wait." Template=" " />
+      <ProgressText Action="InstallServices" Message="Registering BSAFE Service" Template=" " />
+      <ProgressText Action="CA_UninstallCleanup" Message="Cleaning up BSAFE credentials" Template=" " />
+      <UIRef Id="ManagerJoinUI" />
+    </UI>
+    <Launch
+        Condition="Privileged"
+        Message="Administrator privileges are required. Run this installer as administrator." />
+    <!-- Windows build check removed from Launch: RegistrySearch Type="raw" returns DWORD with "#" prefix (e.g. "#22621" on Win11), and MSI treats that as 0 in numeric comparison, wrongly blocking. BSAFE still requires Win10 1607+ (build 14393); document and enforce at runtime if needed. -->
+    <!-- MajorUpgrade replaces files and the cmpServiceInstall registry values only; HKLM\SOFTWARE\bsafe\RecoveryInfo, Destinations, and Config (except InstalledVersion/ConfigSchemaVersion) are never removed. -->
+    <MajorUpgrade DowngradeErrorMessage="A newer version is already installed."
+                  AllowSameVersionUpgrades="yes"
+                  Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="IcoBsafeArp" SourceFile="resources\bsafe_arp.ico" />
+    <Property Id="ARPPRODUCTICON" Value="IcoBsafeArp" />
+    <Property Id="ARPURLINFOABOUT" Value="$(var.BSAFE_WEBSITE)" />
+
+    <Feature Id="ProductFeature" Title="BSAFE Software" Level="1">
+      <ComponentRef Id="cmpBsafeCli" />
+      <ComponentRef Id="cmpBsafeService" />
+      <ComponentRef Id="cmpSystemPath" />
+      <ComponentRef Id="cmpBrandingEnv" />
+      <ComponentRef Id="cmpServerConfigFromInstall" />
+      <ComponentRef Id="cmpPairingSecretFromInstall" />
+      <ComponentRef Id="cmpManagerConfigUpgrade" />
+      <ComponentRef Id="cmpServiceInstall" />
+      <ComponentRef Id="cmpServiceConfigDefaults" />
+      <ComponentRef Id="cmpLocalIpcTrustModeDefault" />
+      <ComponentRef Id="cmpThirdPartyNotices" />
+      <ComponentRef Id="cmpBsafeFileTypeNames" />
+      <ComponentRef Id="cmpBsafeFileTypeOpenCli" />
+      <?ifdef HAVE_LIVEGUARD_SYS ?>
+      <ComponentRef Id="cmpLiveGuardFilter" />
+      <?endif?>
+      <Feature Id="FeatBsafeAgentGui" Title="BSAFE Agent (desktop UI)" Level="1" AllowAdvertise="no" Display="collapse" Description="Local graphical app (WPF). Omitted on Windows Server Core unless BSAFE_INSTALL_AGENT_GUI=1.">
+        <Level Value="0" Condition="BSAFE_WINDOWS_INSTALLATION_TYPE = &quot;Server Core&quot; AND BSAFE_INSTALL_AGENT_GUI &lt;&gt; &quot;1&quot;" />
+        <ComponentRef Id="cmpBsafeLocalLauncher" />
+        <ComponentGroupRef Id="cgBsafeLocalGui" />
+        <ComponentRef Id="cmpStartMenuShortcut" />
+        <ComponentRef Id="cmpBsafeFileTypeOpenGui" />
+      </Feature>
+    </Feature>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="BSAFE">
+        <Component Id="cmpBsafeCli" Guid="9F77FD70-45EC-4CA8-9A8A-59FE1B8C9F13" Bitness="always64">
+          <File Id="filBsafeCli" Source="$(var.BSAFE_EXE)" Name="bsafe.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="cmpBsafeService" Guid="C4CF2AE8-2B89-4CFD-8DD1-3EC3B76DD2D6" Bitness="always64">
+          <File Id="filBsafeService" Source="$(var.BSAFE_SERVICE_EXE)" KeyPath="yes" />
+          <ServiceInstall
+              Id="svcInstall"
+              Type="ownProcess"
+              Name="BSAFEService"
+              DisplayName="BSAFE Service"
+              Description="Local BSAFE background service for GUI and scheduling operations."
+              Start="auto"
+              ErrorControl="normal"
+              Vital="yes"
+              Account="LocalSystem"
+              Interactive="no" />
+          <ServiceControl Id="svcControlStart" Name="BSAFEService" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+        </Component>
+        <Component Id="cmpServiceInstall" Guid="61F39E74-4A7F-401B-99EB-8C50C6615D26" Bitness="always64">
+          <CreateFolder />
+          <RegistryValue Root="HKLM" Key="Software\bsafe" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="InstalledVersion" Type="string" Value="$(var.BSAFE_VERSION)" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ConfigSchemaVersion" Type="string" Value="1" />
+        </Component>
+        <!-- Service configuration defaults.
+             These values seed sensible behaviour on a fresh install (e.g.
+             stable update channel, signed-update enforcement, service
+             failure recovery). Pure unconditional writes were incorrect:
+             they overwrote operator changes on every upgrade, which made
+             this a P0 in the audit. We now use AppSearch + RegistrySearch
+             to load any existing value into a Property, and the component
+             writes the Property. On a fresh install the search misses and
+             the property keeps its declared default; on an upgrade the
+             search finds the customer's value and the write becomes a
+             no-op rewrite of the same data. -->
+        <Component Id="cmpServiceConfigDefaults" Guid="F1AC3B28-7F9B-4D72-8E15-DA3E3CCF6A01" Bitness="always64">
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="UpdateChannel" Type="string" Value="[BSAFE_UPDATE_CHANNEL]" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="SigningPolicy" Type="string" Value="[BSAFE_SIGNING_POLICY]" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ServiceFailureActionsEnabled" Type="string" Value="[BSAFE_SERVICE_FAILURE_ENABLED]" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ServiceFailureRestartDelaySec" Type="string" Value="[BSAFE_SERVICE_FAILURE_DELAY]" />
+        </Component>
+        <Component Id="cmpBsafeLocalLauncher" Guid="30E75BEA-B37B-445E-B7F6-90EAF8854D89" Bitness="always64">
+          <File Id="filBsafeLocalLauncher" Source="$(var.BSAFE_LOCAL_DIR)bsafe_ui.exe" Name="bsafe_ui.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="cmpSystemPath" Guid="E7B8C9D0-1A2B-3C4D-5E6F-7A8B9C0D1E2F" Bitness="always64">
+          <CreateFolder />
+          <Environment Id="envSystemPath" Name="Path" Action="set" Part="last" Value="[INSTALLFOLDER]" System="yes" Permanent="no" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Installer" Name="PathEnvSet" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+        <Component Id="cmpBrandingEnv" Guid="D39C2255-BE54-4E8E-82F6-B9495074E8C3" Bitness="always64">
+          <CreateFolder />
+          <Environment Id="envBrandDomain" Name="BSAFE_BRAND_DOMAIN_DISABLED" Action="set" Part="all" Value="" System="yes" />
+          <Environment Id="envPortalUrl" Name="BSAFE_PORTAL_URL_DISABLED" Action="set" Part="all" Value="" System="yes" />
+          <!-- License portal removed: BSAFE_LICENSE_SERVER_URL no longer set -->
+          <Environment Id="envBsafeInstallDir" Name="BSAFE_INSTALL_DIR" Action="set" Part="all" Value="[INSTALLFOLDER]" System="yes" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Installer" Name="BrandingEnvSet" Type="integer" Value="1" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Installer" Name="ProductCode" Type="string" Value="[ProductCode]" />
+        </Component>
+        <!-- Manager URL/key/skip-cert are written only on first install when the user chooses "Yes, join a Manager"
+             (MANAGER_JOIN &lt;&gt; 2). Standalone (MANAGER_JOIN=2) skips this component entirely, so no Manager* registry
+             values are created. Silent installs default MANAGER_JOIN=2 unless you pass MANAGER_JOIN=1 and set
+             MANAGER_SERVER_URL / MANAGER_JOIN_KEY on the msiexec command line. -->
+        <Component Id="cmpServerConfigFromInstall" Guid="E8A2B3C4-5D6E-4F7A-8B9C-0D1E2F3A4B5C" Bitness="always64" Condition="NOT Installed AND MANAGER_JOIN &lt;&gt; &quot;2&quot;">
+          <CreateFolder />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ManagerServerUrl" Type="string" Value="[MANAGER_SERVER_URL]" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ManagerApiKey" Type="string" Value="[MANAGER_JOIN_KEY]" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ManagerSkipCertVerify" Type="integer" Value="[MANAGER_SKIP_CERT_VERIFY]" />
+          <RemoveRegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="AgentToken" />
+        </Component>
+        <!-- Optional one-time pairing ticket when manager runs BSAFE_ENROLLMENT_POLICY=pairing-required -->
+        <Component Id="cmpPairingSecretFromInstall" Guid="A91C5E2B-7F44-4A9D-B0C8-1D2E3F4A5B6C" Bitness="always64"
+                   Condition="NOT Installed AND MANAGER_JOIN &lt;&gt; &quot;2&quot; AND MANAGER_PAIRING_SECRET">
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="PairingSecret" Type="string" Value="[MANAGER_PAIRING_SECRET]" KeyPath="yes" />
+        </Component>
+        <!-- Preserve existing manager config across MajorUpgrade.
+             AppSearch reads ManagerServerUrl / ManagerApiKey / ManagerSkipCertVerify
+             into EXISTING_MANAGER_* properties BEFORE RemoveExistingProducts deletes
+             the old product's components.  The SetProperty chain copies them into
+             MANAGER_SERVER_URL / MANAGER_JOIN_KEY / MANAGER_SKIP_CERT_VERIFY.
+             This component writes those values back unconditionally (gated only on
+             EXISTING_MANAGER_URL being non-empty, so fresh standalone installs are
+             unaffected).  AgentToken is NOT cleared here: the existing token stays
+             valid for the same manager across an upgrade. -->
+        <Component Id="cmpManagerConfigUpgrade" Guid="7A1E9D4C-32B8-4F56-A0C7-E5D83F19B462" Bitness="always64" Condition="EXISTING_MANAGER_URL">
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ManagerServerUrl" Type="string" Value="[MANAGER_SERVER_URL]" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ManagerApiKey" Type="string" Value="[MANAGER_JOIN_KEY]" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="ManagerSkipCertVerify" Type="integer" Value="[MANAGER_SKIP_CERT_VERIFY]" />
+        </Component>
+        <!-- LocalIpcTrustMode default is "enforced" (named-pipe caller must be
+             LocalSystem or elevated Administrator). Same upgrade-preservation
+             pattern as cmpServiceConfigDefaults: AppSearch loads any existing
+             customer value into BSAFE_LOCAL_IPC_TRUST_MODE; we write that
+             property. This keeps operator changes intact on upgrade. -->
+        <Component Id="cmpLocalIpcTrustModeDefault" Guid="A4C92391-03D4-4B48-BB1C-4A20296F7725" Bitness="always64">
+          <RegistryValue Root="HKLM" Key="Software\bsafe\Config" Name="LocalIpcTrustMode" Type="string" Value="[BSAFE_LOCAL_IPC_TRUST_MODE]" KeyPath="yes" />
+        </Component>
+        <Component Id="cmpThirdPartyNotices" Guid="B7E3A210-5F8C-4D19-A2B4-6C9E0F1D3A5B" Bitness="always64">
+          <File Id="filThirdPartyNotices" Source="..\THIRD_PARTY_NOTICES.txt" Name="THIRD_PARTY_NOTICES.txt" KeyPath="yes" />
+        </Component>
+        <!-- Explorer type names for the BSAFE extension family. Always installed
+             (including Server Core). Same Guid as Manager/Flashback names. -->
+        <Component Id="cmpBsafeFileTypeNames" Guid="8C2E4A71-9B3D-4F18-A6C5-1D0E7F8A2B44" Bitness="always64">
+          <?include BsafeFileTypeNames.wxi ?>
+        </Component>
+        <?define BSAFE_FILETYPE_HANDLER=[INSTALLFOLDER]bsafe_ui.exe ?>
+        <Component Id="cmpBsafeFileTypeOpenGui" Guid="8C2E4A71-9B3D-4F18-A6C5-1D0E7F8A2B45" Bitness="always64">
+          <?include BsafeFileTypeOpen.wxi ?>
+        </Component>
+        <?undef BSAFE_FILETYPE_HANDLER ?>
+        <?define BSAFE_FILETYPE_HANDLER=[INSTALLFOLDER]bsafe.exe ?>
+        <!-- Server Core / GUI-omitted: open with bsafe.exe so associations are not empty. -->
+        <Component Id="cmpBsafeFileTypeOpenCli" Guid="8C2E4A71-9B3D-4F18-A6C5-1D0E7F8A2B46" Bitness="always64"
+                   Condition="NOT (&amp;FeatBsafeAgentGui=3)">
+          <?include BsafeFileTypeOpen.wxi ?>
+        </Component>
+        <?undef BSAFE_FILETYPE_HANDLER ?>
+      </Directory>
+    </StandardDirectory>
+
+    <?ifdef HAVE_LIVEGUARD_SYS ?>
+    <StandardDirectory Id="System64Folder">
+      <Directory Id="BsafeDriversFolder" Name="drivers">
+        <Component Id="cmpLiveGuardFilter" Guid="3F6A8C21-9D47-4B1E-A8C2-5E6F7A8B9C01" Bitness="always64">
+          <File Id="filLiveGuardFilter" Source="$(var.BSAFE_LIVEGUARD_SYS)" Name="bsafe_liveguard.sys" KeyPath="yes" />
+          <File Id="filLiveGuardFilterInf" Source="$(var.BSAFE_LIVEGUARD_INF)" Name="bsafe_liveguard.inf" />
+          <!-- WiX 5 ServiceInstall does not emit kernel/file-system driver types.
+               The SCM keys below match the INF (SERVICE_FILE_SYSTEM_DRIVER, demand start). -->
+          <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\bsafe_liveguard" Name="Type" Type="integer" Value="2" />
+          <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\bsafe_liveguard" Name="Start" Type="integer" Value="3" />
+          <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\bsafe_liveguard" Name="ErrorControl" Type="integer" Value="1" />
+          <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\bsafe_liveguard" Name="ImagePath" Type="expandable" Value="\SystemRoot\System32\drivers\bsafe_liveguard.sys" />
+          <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\bsafe_liveguard" Name="DisplayName" Type="string" Value="BSAFE LiveGuard" />
+          <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\bsafe_liveguard" Name="Description" Type="string" Value="Notifies BSAFE when a LiveGuard-tracked file is saved." />
+          <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\bsafe_liveguard" Name="Group" Type="string" Value="FSFilter Activity Monitor" />
+          <ServiceControl Id="svcLiveGuardFilterCtl" Name="bsafe_liveguard" Stop="both" Remove="uninstall" Wait="yes" />
+          <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\bsafe_liveguard\Instances" Name="DefaultInstance" Type="string" Value="BSAFE LiveGuard Instance" />
+          <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\bsafe_liveguard\Instances\BSAFE LiveGuard Instance" Name="Altitude" Type="string" Value="385010" />
+          <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\bsafe_liveguard\Instances\BSAFE LiveGuard Instance" Name="Flags" Type="integer" Value="0" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <?endif?>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ProgramMenuDir" Name="BSAFE">
+        <Component Id="cmpStartMenuShortcut" Guid="6D657BC9-D696-4292-BAB4-4C7659164B8D" Bitness="always64">
+          <Shortcut
+              Id="scBsafeLocal"
+              Name="BSAFE Agent"
+              Target="[INSTALLFOLDER]bsafe_ui.exe"
+              WorkingDirectory="INSTALLFOLDER" />
+          <RemoveFolder Id="ProgramMenuDir" On="uninstall" />
+          <RegistryValue Root="HKCU" Key="Software\bsafe\Installer" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Property Id="NOSTART" Secure="yes" />
+    <!-- Exit dialog: optional launch (WixUI). Checked by default; honor NOSTART=1 and silent installs (UILevel 2). -->
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#filBsafeLocalLauncher]" />
+    <!-- Remove path: launch standard Windows Installer uninstall for the already-installed product (same as appwiz.cpl).
+         Uses cmd start so msiexec runs after this bootstrap UI exits, avoiding another-installation-in-progress (1618). -->
+    <SetProperty Id="BSAFE_CMD_EXE" Value="[SystemFolder]cmd.exe" After="AppSearch" Sequence="ui" />
+    <CustomAction Id="CA_StartUninstallExisting" Property="BSAFE_CMD_EXE" ExeCommand="/c start &quot;&quot; &quot;[SystemFolder]msiexec.exe&quot; /x[BSAFE_INSTALLED_PRODUCT_CODE]" Return="ignore" />
+    <!-- Kill BSAFE processes EARLY in the execute sequence (before InstallValidate/RemoveExistingProducts/StopServices).
+         The WiX util:CloseApplication action runs at sequence ~3999 which is AFTER StopServices (1900) and RemoveFiles (3500).
+         If bsafe_ui.exe or bsafe.exe is running, their files are locked and RemoveFiles fails, causing a silent rollback.
+         Always run taskkill (Return=ignore): first-time installs have no BSAFE_CURRENT_INSTALL_EXISTS yet the user may still
+         have left the Agent or CLI running from a portable copy or partial uninstall. -->
+    <SetProperty Id="TASKKILL" Value="[SystemFolder]taskkill.exe" Before="CA_KillUI" Sequence="execute" />
+    <CustomAction Id="CA_KillUI" Property="TASKKILL" ExeCommand="/F /IM bsafe_ui.exe" Return="ignore" />
+    <CustomAction Id="CA_KillCLI" Property="TASKKILL" ExeCommand="/F /IM bsafe.exe" Return="ignore" />
+    <!-- Graceful close (WiX Util) as a secondary safety net after taskkill. Same rationale as CA_Kill*: run even when BSAFE_CURRENT_INSTALL_EXISTS is unset (portable/partial installs). -->
+    <util:CloseApplication Id="CloseConfigurator"
+        Target="bsafe_ui.exe"
+        Description="BSAFE Agent must be closed."
+        TerminateProcess="1"
+        RebootPrompt="no" />
+    <util:CloseApplication Id="CloseBsafeCli"
+        Target="bsafe.exe"
+        Description="A BSAFE operation is running."
+        TerminateProcess="1"
+        RebootPrompt="no" />
+    <!-- Credential cleanup during standard REMOVE=ALL flow (runs bsafe.exe uninstall-cleanup before files are removed).
+         Skip during major upgrade removal: uninstall-cleanup deletes HKLM\SOFTWARE\bsafe\Config (including
+         MachineIdProtected / AgentToken). That forces a new stable machine id on the next service start and
+         duplicates the agent on the Manager with the same hostname label.
+         UPGRADINGPRODUCTCODE is set when this product is uninstalled as part of a major upgrade.
+         Audit W8.3: changed from Return="ignore" to "check" so a real
+         bsafe.exe crash or missing file (Defender quarantined etc.)
+         surfaces as an uninstall failure instead of completing silently
+         while leaving residue. The CA itself prints a per-item summary
+         (Settings::DeleteAllBsafeCredentials) so /l*v MSI logs show
+         exactly which credentials and registry keys were retired. -->
+    <CustomAction Id="CA_UninstallCleanup" FileRef="filBsafeCli" ExeCommand="uninstall-cleanup" Execute="deferred" Return="check" Impersonate="no" />
+    <!-- Launch GUI from Exit dialog Finish (WixShellExec + [#fileId]). FileRef CA after InstallFinalize is unreliable in practice. -->
+    <CustomAction Id="CA_LaunchAgentUiExit" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixShellExec" Execute="immediate" Impersonate="yes" Return="ignore" />
+    <SetProperty Id="BSAFE_IE4UINIT" Value="[System64Folder]ie4uinit.exe" Before="CA_RefreshExplorerAssocs" Sequence="execute" />
+    <CustomAction Id="CA_RefreshExplorerAssocs" Property="BSAFE_IE4UINIT" ExeCommand="-show" Execute="immediate" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="CA_KillUI" Before="InstallValidate" />
+      <Custom Action="CA_KillCLI" After="CA_KillUI" />
+      <Custom Action="CA_UninstallCleanup" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="CA_RefreshExplorerAssocs" After="InstallFinalize" Condition="NOT REMOVE" />
+    </InstallExecuteSequence>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="cgBsafeLocalGui" Directory="INSTALLFOLDER">
+      <Files Include="$(var.BSAFE_LOCAL_DIR)**">
+        <Exclude Files="$(var.BSAFE_LOCAL_DIR)bsafe_ui.exe" />
+      </Files>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

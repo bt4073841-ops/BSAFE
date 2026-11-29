@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE PE Recovery</title>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../../README.html">Docs index</a> / BSAFE</div>
+      <h1>BSAFE PE / WinPE Recovery Guide</h1>
+      <p>How to use BSAFE on a WinPE rescue disk for bare-metal restore and emergency recovery.</p>
+
+      <div style="border:1px solid #c8a000; background:#fff7d8; padding:12px 14px; margin:14px 0; border-radius:4px;">
+        <strong style="color:#7a6000;">Important: Secure Boot must be disabled (or BSAFE&apos;s boot artifacts must be enrolled by the operator).</strong>
+        <p style="margin:6px 0 0;">The BSAFE WinPE recovery ISO and USB are built from your locally installed Microsoft Windows ADK and Windows PE add-on. Microsoft signs the WinPE bootloader and kernel that ship inside the ADK, so a vanilla unmodified <code>boot.wim</code> normally boots under <strong>Secure Boot</strong> with the standard Microsoft UEFI CA. However, <em>any</em> BSAFE customization that replaces the bootloader (custom <code>bootmgfw.efi</code>, custom <code>bootx64.efi</code>, third-party network drivers loaded into PE memory, or a re-signed boot file) will <strong>not</strong> chain to the Microsoft signature and will be refused by Secure Boot on locked-down OEM firmware.</p>
+        <p style="margin:6px 0 0;">In practice, expect to ask the technician (or end customer) to either:</p>
+        <ul style="margin:6px 0 0 18px;">
+          <li><strong>Disable Secure Boot</strong> in the firmware setup screen for the duration of the recovery, then re-enable it after the OS is restored. This is the supported and tested BSAFE recovery flow.</li>
+          <li>OR, if your enterprise has its own UEFI signing flow, sign your BSAFE WinPE boot artifacts and enroll your signing certificate into the firmware DB. BSAFE does not ship a signing pipeline for this; you build it on top of <code>tools\Build-RecoveryIso.ps1</code> output.</li>
+        </ul>
+        <p style="margin:6px 0 0;">A locked-down BitLocker-protected machine (TPM-only key protector tied to the boot chain) will go into BitLocker recovery on the first boot after Secure Boot is toggled, even if you turn it back on afterwards. Have the BitLocker recovery key ready before disabling Secure Boot, or the operator will be locked out of the restored OS partition.</p>
+        <p style="margin:6px 0 0;">See also the user-facing <a href="../../user/USER_RECOVERY_USB_WINPE_SETUP.html">Recovery USB / WinPE setup</a>, the Audit W4.20 docs entry, and the operator <a href="../../operations/RECOVERY_HARDWARE_VALIDATION.md">recovery hardware validation</a> page (Secure Boot policy, WinPE driver sign-off, DHR test matrix).</p>
+      </div>
+
+      <h2>Overview</h2>
+      <p>BSAFE provides two binaries: <code>bsafe.exe</code> (full CLI agent) and <code>bsafe_recovery.exe</code> (stripped recovery build). The recovery build is designed for WinPE environments where the Windows registry is unavailable and the service is not running.</p>
+      <p>The distributed recovery build of <code>bsafe_recovery.exe</code> is restore-focused: <code>get</code>, <code>restore</code>, <code>verify</code>, <code>list</code>, <code>browse</code>, <code>export-wim</code>, <code>repo-preview</code>, <code>list-disk-volumes</code>, <code>version</code>, and <code>help</code>. There is <strong>no</strong> <code>backup</code> command in this SKU. For WinPE backup, ship full <code>bsafe.exe</code> and use <code>--recovery-mode</code>. Status, diagnostics, licensing, mount, repack, and other agent commands are excluded.</p>
+      <p><code>list</code> and <code>list-disk-volumes</code> use the same tab-separated formats as the full agent where applicable, including per-row <strong>source</strong> and <strong>backup stored</strong> sizes (see <a href="REPO_SNAPSHOT_AND_SIZE_REPORTING.html">Repo snapshot listing and backup size reporting</a>).</p>
+
+      <h2>What is different from bsafe.exe</h2>
+      <table>
+        <thead><tr><th>Feature</th><th>bsafe.exe</th><th>bsafe_recovery.exe</th></tr></thead>
+        <tbody>
+          <tr><td>Backup</td><td>Yes (license required unless <code>--recovery-mode</code>)</td><td>No (use full <code>bsafe.exe</code> with <code>--recovery-mode</code> on PE if needed)</td></tr>
+          <tr><td>Restore (bare-metal)</td><td>Yes</td><td>Yes</td></tr>
+          <tr><td>Verify</td><td>Yes</td><td>Yes</td></tr>
+          <tr><td>List snapshots</td><td>Yes</td><td>Yes</td></tr>
+          <tr><td>Get (extract files)</td><td>Yes</td><td>Yes</td></tr>
+          <tr><td>Browse (snapshot files)</td><td>Yes</td><td>Yes</td></tr>
+          <tr><td>Mount (interactive)</td><td>Yes</td><td>No</td></tr>
+          <tr><td>GC / Repack</td><td>Yes</td><td>No</td></tr>
+          <tr><td>Licensing commands</td><td>Yes</td><td>No</td></tr>
+          <tr><td>Diagnostics</td><td>Yes</td><td>No</td></tr>
+          <tr><td>Requires Windows service</td><td>No</td><td>No</td></tr>
+          <tr><td>Requires Windows registry</td><td>Optional</td><td>Use <code>--no-reg</code> in WinPE; the recovery UI appends it when launching the CLI</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Building the recovery binary</h2>
+      <pre>msbuild BSAFE.sln /t:bsafe /p:Configuration=Recovery /p:Platform=x64</pre>
+      <p>Output: <code>artifacts\native\x64\Recovery\bsafe_recovery.exe</code>. Use MSBuild target <code>bsafe</code> (solution project name in <code>BSAFE.sln</code>).</p>
+      <p>The <code>Recovery|x64</code> configuration defines the <code>BSAFE_RECOVERY_PE</code> preprocessor flag, which strips the binary to recovery-safe commands only.</p>
+
+      <h2>Recovery GUI (<code>bsafe_recovery_ui</code>) and WinPE media</h2>
+      <p>The WPF app can be built in recovery-only mode (no Backup tab, no agent IPC). It runs <code>bsafe_recovery.exe</code> from the same folder. The header shows the <strong>banner</strong> logo on the left and <strong>shut down</strong> / <strong>restart</strong> icon buttons on the right (<code>wpeutil</code> in WinPE, <code>shutdown.exe</code> on full Windows). Those tools are started with <strong>no visible console window</strong> so you do not get a black flash; <strong>Command Prompt</strong> and <strong>Windows PowerShell</strong> on the <strong>Command line</strong> tab still launch with a normal visible window. WinPE is not full Windows: there is no Windows 11 desktop shell and <strong>Windows Terminal</strong> is not shipped in standard WinPE. The build also embeds a <strong>splash screen</strong> (banner) while the WPF runtime loads.</p>
+      <p><strong>Black screen during boot:</strong> OEM and Microsoft boot graphics are outside BSAFE. After that, a <strong>full-screen black console</strong> usually means WinPE is running <strong>startnet.cmd</strong> inside <code>cmd.exe</code>. The default <code>Build-RecoveryIso.ps1</code> path replaces <code>winpeshl.ini</code> so the shell is <strong><code>wscript.exe</code> → <code>BsafePeBoot.vbs</code></strong> (needs the optional <strong>Scripting</strong> package, so avoid <code>-SkipWinPePowerShell</code> if you want that silent boot). If you force <code>-DisableWinpeshlDirectLaunch</code> or build without <code>wscript</code>, expect a visible console until the GUI starts.</p>
+      <p>The <strong>Command line</strong> tab includes <strong>Command Prompt</strong>, <strong>Windows PowerShell</strong>, and <strong>Browse Files</strong> (WinForms classic <strong>Open</strong> dialog with <strong>All files (*.*)</strong>, same WinPE-safe pattern as <strong>Browse driver package</strong> on the Drivers tab; the chosen file&apos;s full path is copied to the clipboard). Standard WinPE images usually do not run Windows Explorer.</p>
+      <pre>dotnet publish bsafe_ui\bsafe_ui.csproj -c Release -r win-x64 --self-contained true -p:BSAFE_RECOVERY_MEDIA=true -o dist\recovery-publish</pre>
+      <p>Output exe: <code>dist\recovery-publish\bsafe_recovery_ui.exe</code> plus the self-contained runtime layout (including <code>Assets\banner-main.png</code> for the WPF splash and the header logo, and <code>LaunchRecoveryUi.vbs</code> for silent startup). The in-app backdrop is a <strong>solid</strong> brand color (<code>#101224</code> RGB 16,18,36), matching the agent chrome. Copy <code>artifacts\native\x64\Recovery\bsafe_recovery.exe</code> into that same folder before sealing the image.</p>
+      <p><strong>Boot look and feel:</strong> The <strong>Dell / HP / … logo</strong> you see first is <strong>firmware</strong> (OEM POST), not something the ISO or USB can replace. The <strong>Windows logo and spinning dots</strong> come from Microsoft&apos;s signed boot stack; we do not customize that. Once WinPE starts user code, <code>BsafePeBoot.vbs</code> / <code>BootHidden.vbs</code> can show <code>mshta.exe</code> + <code>System32\BsafePeBootSplash.hta</code> as a <strong>full-screen</strong> brand curtain (status text at the bottom) so brief <code>cmd.exe</code> flashes from <code>wpeinit</code> / <code>netcfg</code> (for example <code>MS_NDISUIO</code>) stay behind the overlay when possible; the script also runs <code>netcfg -e -c p -i MS_NDISUIO</code> once with a hidden window before <code>wpeinit</code> to reduce duplicate visible installs. Omit the HTA with <code>-SkipPeBootSplash</code> on <code>Build-RecoveryIso.ps1</code> if <code>mshta</code> is missing or you prefer a bare desktop.</p>
+      <p>When optional WinPE packages are applied (so <code>wscript.exe</code> is present), the script <strong>replaces</strong> <code>Windows\System32\winpeshl.ini</code> so WinPE launches <code>wscript.exe</code> directly against <code>Windows\System32\BsafePeBoot.vbs</code> (no visible black <code>cmd</code> window during <code>wpeinit</code>). That VBS shares its boot sequence with <code>BootHidden.vbs</code> via <code>bsafe_ui\RecoveryMedia\BootPeCoreFragment.vbs</code>; <code>tools\Verify-PeBootScriptParity.ps1</code> runs at the start of <code>Build-RecoveryIso.ps1</code> so the two stay aligned. The VBS runs <code>wpeinit</code>, driver load (<code>LoadUsbDrivers.vbs</code> or <code>LoadUsbDrivers.cmd</code> in <code>Program Files\BSAFE</code>), then <code>bsafe_recovery_ui.exe</code>. Pass <code>-DisableWinpeshlDirectLaunch</code> to keep the stock <code>copype</code> <code>winpeshl.ini</code> and rely on <strong>startnet.cmd</strong> instead (still updated to call <code>BootHidden.vbs</code> when <code>wscript</code> exists). If <code>wscript.exe</code> is missing (<code>-SkipWinPePowerShell</code>), <code>startnet.cmd</code> runs <code>wpeinit</code> and drivers quietly, then <code>bsafe_recovery_ui.exe</code>. A <strong>solid</strong> brand-color <code>winpe.jpg</code> replaces the stock desktop wallpaper under <code>Windows\System32\winpe.jpg</code> when the build script can write it. The recovery GUI opens centered horizontally and near the top of the work area.</p>
+      <p><code>LaunchRecoveryUi.vbs</code> remains in the same folder for manual launch from <code>BSAFE_Recovery_Shell.cmd</code> if needed.</p>
+
+      <h3>Automated script: ISO or bootable USB</h3>
+      <p><strong>BSAFE PE Builder:</strong> In <code>BSAFE.sln</code>, open the <strong>BSAFE PE Builder</strong> project (<code>bsafe_pe_builder\BSAFE.PeBuilder.csproj</code>), set it as the startup project, and run it. Output executable: <code>BSAFE.PeBuilder.exe</code>. The UI mirrors BSAFE Agent with three steps: <strong>Setup</strong> (ADK and WinPE detection, <strong>Check ADK again</strong>), <strong>Choose output</strong> (USB or ISO, refreshable drive list, optional force flags), and <strong>Create media</strong> (command summary, <strong>Start build (UAC)</strong>, live log). A banner splash shows while the WPF shell loads. <strong>Start build</strong> runs elevated <code>tools\Run-BuildRecoveryIso-Ui.ps1</code>, which forwards arguments to <code>tools\Build-RecoveryIso.ps1</code>. With <code>-PeBuilderUiMode</code> plus log and result paths, the child PowerShell window is hidden and the app tails the transcript into the live panel; without that switch the console stays visible and waits for Enter at the end (handy for support). Whenever the app resolves Oscdimg <code>copype.cmd</code> together with <code>MakeWinPEMedia.cmd</code>, it passes <code>-BsafeAdkCopypeCmd</code> and <code>-BsafeAdkMakeWinPeMediaCmd</code> so the elevated script does not depend on PATH alone.</p>
+      <p>The shipped MSI is built with <code>StagePeBuilderBundle</code> (see <code>tools\Stage-PeBuilderBundle.ps1</code> and <code>bsafe_pe_builder\BSAFE.PeBuilder.csproj</code>): <code>tools\</code>, <code>bsafe_ui\RecoveryMedia\</code>, and <code>dist\recovery-publish\</code> are laid out next to the exe. If <code>dist\recovery-publish\.pe-builder-bundled</code> is present, the app adds <code>-SkipSourceBuild</code> so WinPE steps reuse the staged recovery binaries and self-contained GUI without re-running MSBuild or <code>dotnet publish</code> on that machine.</p>
+      <p>From an <strong>elevated</strong> (Run as administrator) PowerShell session, run <code>tools\Build-RecoveryIso.ps1</code> at the repo root (or paste the command from PE Builder <strong>Advanced → Copy PowerShell command</strong>, which includes the same ADK forwarding and bundle switches when applicable). The script discovers your <code>Assessment and Deployment Kit</code> layout, adjusts <code>PATH</code> when needed (including Oscdimg next to <code>copype</code>), and sets <code>KitsRoot</code>, <code>WinPERoot</code>, <code>OSCDImgRoot</code>, and related environment variables the same way Microsoft&apos;s <strong>Deployment and Imaging Tools Environment</strong> does via <code>DandISetEnv.bat</code>, so <code>copype</code> and <code>MakeWinPEMedia</code> see the correct WinPE file tree without opening that separate Start-menu shortcut. You still need the Windows ADK with <strong>Deployment Tools</strong> and the <strong>WinPE add-on</strong> installed. <code>copype</code> and DISM must mount <code>boot.wim</code>; without elevation you will see errors such as &quot;Failed to mount the WinPE WIM file&quot;. If a previous run was interrupted, try <code>dism /Cleanup-Mountpoints</code> in an elevated command prompt or pass <code>-CleanupDismMountpoints</code> on the next script run. The script:</p>
+      <ul>
+        <li>Unless <code>-SkipSourceBuild</code>: builds <code>bsafe_recovery.exe</code> (<code>Recovery|x64</code>) and publishes the self-contained GUI into <code>dist\recovery-publish</code>. With <code>-SkipSourceBuild</code>, expects that folder to already contain <code>bsafe_recovery.exe</code> and <code>bsafe_recovery_ui.exe</code> (PE Builder MSI default when the bundle marker is present).</li>
+        <li>Runs <code>copype</code>, mounts <code>boot.wim</code> with DISM, copies the publish folder under <code>Program Files\BSAFE</code> (or <code>-StagingName</code>), then (unless <code>-SkipWinPePowerShell</code>) uses DISM <code>/Add-Package</code> with optional components from your locally installed ADK <code>WinPE_OCs</code> folder (Microsoft does not allow redistributing those <code>.cab</code> files inside this repo; install the <a href="https://learn.microsoft.com/en-us/windows-hardware/get-started/adk-install">Windows ADK</a> with the WinPE add-on on the machine that builds the ISO). The default set includes the core PowerShell stack (WMI, NetFX, <strong>Scripting</strong>, PowerShell), then DISM cmdlets, <strong>StorageWMI</strong>, Secure Boot cmdlets, Dot3Svc, PPPoE, EnhancedStorage, and BitLocker-related packages unless you pass <code>-SkipWinPeBitLockerPackages</code>. <strong>RNDIS</strong> (USB tethering) is intentionally omitted; recovery networking is <strong>Ethernet-only</strong> (no Wi‑Fi stack). <code>-WinPeMinimalOptionalPackages</code> keeps only the four core packages. Matching <code>en-us</code> language cabs are added when present. Then writes <code>winpe.jpg</code>, <code>winpeshl.ini</code> + <code>BsafePeBoot.vbs</code> when applicable, updates <code>startnet.cmd</code>, and commits the image.</li>
+        <li>Finishes with <code>MakeWinPEMedia</code>: either an ISO or a USB stick, depending on parameters below.</li>
+      </ul>
+      <p>The WinPE base must satisfy .NET 8 WPF dependencies (use a current ADK WinPE; test on real hardware before distribution). <code>copype</code> requires the working directory <strong>not</strong> to exist; the script removes <code>dist\winpe-work</code> (or <code>-WorkDir</code>) before calling <code>copype</code>.</p>
+      <p><strong>ISO (default):</strong> writes <code>dist\BSAFE-Recovery.iso</code>.</p>
+      <pre>.\tools\Build-RecoveryIso.ps1</pre>
+      <p><strong>Bootable USB:</strong> pass the drive letter of the USB volume (this uses <code>MakeWinPEMedia /ufd</code>, which <strong>formats</strong> that drive; confirm the letter). After the media is written, the script sets the volume label to <strong>BSAFE Recovery</strong> (FAT32 limits labels to 11 characters, so it becomes <code>BSAFE Recov</code> on typical sticks; use <code>-UsbVolumeLabel</code> to override). Example for <code>I:</code>:</p>
+      <pre>.\tools\Build-RecoveryIso.ps1 -UsbDrive I</pre>
+      <p>To skip the format/overwrite confirmation prompt (use only when you are sure the letter is a USB stick, not a system disk):</p>
+      <pre>.\tools\Build-RecoveryIso.ps1 -UsbDrive I -ForceMedia</pre>
+      <p><code>-UsbDrive</code> refuses the Windows system drive and any disk Windows marks as boot/system. The bus must be USB, SD, or MMC. BSAFE PE Builder shows a confirm with the drive letter, volume label, and size before UAC. The app leaves ForceMedia off by default so Microsoft's extra format prompt still appears unless you check that box. If Oscdimg is not on the tested ADK allowlist, PE Builder warns before UAC; Continue passes <code>-RequiredAdkVersion any</code>. Unattended and CI runs still throw on an untested ADK unless you pass that switch or set <code>BSAFE_REQUIRED_ADK_VERSION</code>.</p>
+      <p><strong>Publish only (no WinPE):</strong> stop after <code>dist\recovery-publish</code> for a manual <code>copype</code> / DISM workflow:</p>
+      <pre>.\tools\Build-RecoveryIso.ps1 -SkipIso</pre>
+      <p>Other switches: <code>-WorkDir</code>, <code>-StagingName</code>, <code>-ForceMedia</code>, <code>-RequiredAdkVersion</code>, <code>-CleanupDismMountpoints</code>, <code>-SkipWinPePowerShell</code>, <code>-WinPeMinimalOptionalPackages</code>, <code>-SkipWinPeBitLockerPackages</code>, <code>-WinPeLang</code>, <code>-DisableWinpeshlDirectLaunch</code>, <code>-SkipPeBootSplash</code>. See comment-based help on <code>Build-RecoveryIso.ps1</code>. Official OC list: <a href="https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/winpe-add-packages--optional-components-reference">WinPE optional components reference</a>.</p>
+      <p>Official reference: <a href="https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/makewinpemedia-command-line-options">MakeWinPEMedia command-line options</a> (<code>/iso</code>, <code>/ufd</code>, <code>/f</code>).</p>
+
+      <h3>Open backup (WinPE)</h3>
+      <p>Minimal WinPE often cannot host the modern Windows file dialog that WPF uses by default. The recovery GUI therefore uses the <strong>classic</strong> open/save dialogs on the recovery build. <strong>Windows Explorer is not part of standard WinPE</strong>, so there is no full desktop shell or Explorer-style tree; browsing is this classic picker plus in-app SMB sign-in.</p>
+      <p><strong>Silent boot (no early cmd flash):</strong> default ISO/USB builds add WinPE optional packages and replace <code>winpeshl.ini</code> so startup runs <code>wscript //B BsafePeBoot.vbs</code> (see <code>Build-RecoveryIso.ps1</code>). Do not pass <code>-SkipWinPePowerShell</code> or <code>-DisableWinpeshlDirectLaunch</code> unless you accept the stock cmd window. Third-party <code>drvload</code> runs are batched into one hidden session to avoid a console flash per <code>.inf</code>. Optional <code>-SkipPeNetcfgNdisuio</code> skips the <code>netcfg MS_NDISUIO</code> step for a slightly faster boot when you have verified wired networking still works.</p>
+      <p><strong>Network sign-in in PE:</strong> many WinPE images do not include the full credential UI stack. The app tries <code>CONNECT_PROMPT</code> when user and password are both blank; if no dialog appears, enter SMB credentials in the recovery wizard.</p>
+      <p>For backups on an <strong>SMB share</strong>: set Ethernet on the <strong>Network</strong> tab, type the <strong>UNC path</strong> (for example <code>\\NAS\Backups\PC\bsafe.bst</code>, or <code>\\192.168.x.x\…</code> if the hostname does not resolve in PE), then click <strong>Connect to SMB share</strong>. You can enter <strong>SMB user</strong> and <strong>password</strong> in the wizard, or leave both blank so the app calls <code>WNetAddConnection2</code> with <code>CONNECT_INTERACTIVE | CONNECT_PROMPT</code> and Windows may show its own sign-in UI when that component is present in the image. After a successful connect, <strong>Browse for bsafe.bst</strong> opens in the right folder when possible, or use <strong>Apply typed path</strong>. The CLI gets <code>--connect \\server\share</code> and optional <code>--user</code> / <code>--pass</code>; if the share is already mapped in this session, tools often reach the repo without repeating the password.</p>
+      <p>For local paths, the initial folder is the system drive or first ready fixed/removable volume when no UNC is entered.</p>
+
+      <h3>Extra drivers (USB and image)</h3>
+      <p><code>Build-RecoveryIso.ps1</code> does <strong>not</strong> extract or merge drivers from Windows setup media (<code>install.wim</code> / <code>install.esd</code>). Driver coverage comes from the USB folder, optional drivers baked into <code>boot.wim</code>, and the in-app Drivers tab (see below).</p>
+      <p>When you build <strong>bootable USB</strong> with <code>tools\Build-RecoveryIso.ps1 -UsbDrive …</code> or <strong>BSAFE PE Builder</strong>, the script creates two folders on the USB volume root:</p>
+      <ul>
+        <li><code>BSAFE</code> (and <code>BSAFE\screens</code>): operator files you can read and write from Windows Explorer and from WinPE (the USB drive letter, not <code>X:\</code>). ISO builds include the same folder in the media tree; it becomes writable after you write the ISO to a stick.</li>
+        <li><code>BSAFE-PE-Drivers</code>: unpacked Windows driver packages (each package needs its <code>.inf</code>, usually with <code>.sys</code> / <code>.cat</code>). On each boot, <code>BootHidden.vbs</code> runs <code>LoadUsbDrivers.cmd</code> from <code>Program Files\BSAFE</code> before the GUI and calls <code>drvload</code> on every <code>.inf</code> under <code>BSAFE-PE-Drivers</code> on any drive letter except <code>X:</code>, and also under <code>Program Files\BSAFE\Drivers</code> if you bake drivers into the WIM. Use <strong>amd64</strong> drivers that match WinPE.</li>
+      </ul>
+
+      <h3>On-demand drivers (recovery GUI)</h3>
+      <p>The <strong>Drivers</strong> tab lets you browse to a driver package <code>.inf</code> and load it with <code>drvload</code> / <code>pnputil</code> after boot when USB-side folders are not enough.</p>
+
+      <h3>Network tab (recovery GUI)</h3>
+      <p>The recovery build includes a <strong>Network</strong> tab for <strong>Ethernet only</strong>. It has two sub-tabs: <strong>Adapters</strong> (refresh runs <code>netsh</code> plus <code>ipconfig /all</code>, fills a status card with IPv4, mask, gateway, DHCP, DNS, and IPv6 for the selected interface, then choose <strong>DHCP</strong> or <strong>static IPv4</strong> and <strong>Apply</strong>) and <strong>ipconfig /all</strong> (full console output in a scrollable panel). IPv6 is shown for information; only IPv4 is configured via <code>netsh</code>. Use a cable or USB Ethernet adapter; load the vendor <code>.inf</code> on the Drivers tab if the NIC does not appear. <strong>WinPE-Dot3Svc</strong> is for <strong>wired</strong> 802.1X when you add that optional package.</p>
+      <h3>About tab (recovery GUI)</h3>
+      <p>The WinPE build does <strong>not</strong> show check-for-updates, portal links, or open-browser actions; there is no agent service in that environment. Version and short product copy only.</p>
+      <h3>Driver coverage expectations</h3>
+      <p>There is <strong>no</strong> guarantee stock WinPE covers every machine. Plan on <code>BSAFE-PE-Drivers</code> (USB), OEM driver folders inside the image if you customize <code>boot.wim</code>, and the Drivers tab for one-off <code>.inf</code> loads. Wrong-architecture drivers fail silently; use <strong>amd64</strong> that matches your WinPE build.</p>
+
+      <h2>Preparing WinPE media</h2>
+      <ol>
+        <li>Create a WinPE boot image using the Windows ADK (<code>copype</code> and <code>MakeWinPEMedia</code>).</li>
+        <li>Copy <code>bsafe_recovery.exe</code> and the published <code>bsafe_recovery_ui</code> folder (or a single-folder layout) into the WinPE image (for example <code>X:\Program Files\BSAFE\</code>).</li>
+        <li>If the backup repository is encrypted, ensure the passphrase is available (stored securely or entered at runtime).</li>
+        <li>Boot from the WinPE USB/ISO.</li>
+      </ol>
+
+      <h2>Common recovery commands</h2>
+
+      <h3>List available restore points</h3>
+      <pre>bsafe_recovery.exe list --repo E:\backup-repo --no-reg</pre>
+
+      <h3>Restore latest to a VHDX</h3>
+      <pre>bsafe_recovery.exe restore --repo E:\backup-repo --latest --out D:\restore\disk.vhdx --no-reg</pre>
+
+      <h3>Restore to raw disk (bare-metal)</h3>
+      <pre>bsafe_recovery.exe restore --repo E:\backup-repo --latest --out \\.\PhysicalDrive0 --format raw --no-reg</pre>
+      <p>This writes the backup image directly to the physical drive. All existing data on the target drive is overwritten. Requires administrator rights.</p>
+
+      <h3>Restore a bootable disk from a C: backup</h3>
+      <pre>bsafe_recovery.exe restore --repo E:\backup-repo --latest --boot --out D:\restore\disk.vhdx --no-reg</pre>
+      <p>Builds a full GPT disk (ESP + MSR + Windows partition) using boot data from the repo.</p>
+
+      <h3>Restore a specific date</h3>
+      <pre>bsafe_recovery.exe restore --repo E:\backup-repo --at 2026-02-10 --out D:\restore\disk.vhdx --no-reg</pre>
+
+      <h3>Restore from a disk manifest</h3>
+      <pre>bsafe_recovery.exe restore --repo E:\backup-repo --disk-manifest E:\backup-repo\repo\disks\MACHINE-disk0.bdm --out \\.\PhysicalDrive0 --format raw --no-reg</pre>
+
+      <h3>Extract a specific file</h3>
+      <pre>bsafe_recovery.exe get --repo E:\backup-repo --latest --path "\Users\Alice\Documents\report.docx" --out D:\recovered\report.docx --no-reg</pre>
+
+      <h3>Verify a backup</h3>
+      <pre>bsafe_recovery.exe verify --repo E:\backup-repo --latest --check-seal --no-reg</pre>
+
+      <h3>Licensing on PE</h3>
+      <p>Restore, list, get, and verify do not require a license against an existing repo. You do not need to preload registry entitlement for those commands.</p>
+      <pre>bsafe_recovery.exe list --repo E:\backup-repo --no-reg
+bsafe_recovery.exe restore --repo E:\backup-repo --latest --out D:\restore\disk.vhdx --no-reg</pre>
+      <p>For how licensing applies outside recovery, see <a href="LICENSING.html">Licensing</a>.</p>
+
+      <h3>Backup from PE</h3>
+      <p>The stripped <code>bsafe_recovery.exe</code> ISO SKU does not include <code>backup</code>. Use full <code>bsafe.exe</code> on WinPE with <code>--recovery-mode</code> to append to an existing repo without a license check (the repo was created under a licensed backup). You do not need a separate token file; only <code>--recovery-mode</code> gates backup in that context.</p>
+      <pre>bsafe.exe backup --repo E:\backup-repo --volume C: --recovery-mode --no-reg</pre>
+
+      <h2>Encrypted repositories</h2>
+      <p>If the backup repository uses encryption (AES-256-GCM), supply the password using <code>--password</code>. Password sources:</p>
+      <ul>
+        <li><code>--password env:VARNAME</code> (read from environment variable)</li>
+        <li><code>--password file:path</code> (read from file)</li>
+        <li><code>--password stdin</code> (prompt at runtime)</li>
+        <li><code>--password mysecret</code> (literal, visible in process listing)</li>
+      </ul>
+      <pre># Restore an encrypted repo in WinPE
+bsafe_recovery.exe restore --repo E:\backup-repo --latest --out D:\restore\disk.vhdx --password env:BSAFE_PASS --no-reg
+
+# Verify an encrypted repo
+bsafe_recovery.exe verify --repo E:\backup-repo --latest --check-seal --password file:X:\keys\password.txt --no-reg</pre>
+
+      <h2>Restore output formats</h2>
+      <p>Use <code>--format</code> to control the output format (default: <code>vhdx-dynamic</code>):</p>
+      <ul>
+        <li><code>raw</code> - raw block image (.img)</li>
+        <li><code>vhd</code> - fixed VHD</li>
+        <li><code>vhd-dynamic</code> - dynamic (sparse) VHD</li>
+        <li><code>vhdx</code> - fixed VHDX</li>
+        <li><code>vhdx-dynamic</code> - dynamic VHDX (default)</li>
+      </ul>
+      <p>Use <code>--out-size</code> to shrink or grow the output image (e.g. <code>--out-size 80G</code>). Use <code>--extra-free</code> to add free space (e.g. <code>--extra-free 20G</code>). See <a href="RESTORE_DISK_SIZE.html">Restore Disk Size</a> for details.</p>
+
+      <h2>Relationship to bsafe_service.exe</h2>
+      <p><code>bsafe_service.exe</code> is the Windows service binary. It handles scheduled backups, GUI communication via named pipes, and update management. The service executes <code>bsafe.exe</code> as a child process for actual backup/restore operations. See <a href="../protocol/ARCHITECTURE_BASELINE.html">Architecture</a> for the full component diagram.</p>
+      <p>In a WinPE environment, the service is not running and not needed. <code>bsafe_recovery.exe</code> operates entirely standalone with no dependencies on the service, registry, or network (unless the repository is on a network share).</p>
+
+      <h2>UNC/network shares in WinPE</h2>
+      <p>If the backup repo is on a NAS or network share, use <code>net use</code> in WinPE to map the drive first, or use the built-in <code>--connect</code> option:</p>
+      <pre># Map with net use
+net use Z: \\NAS\backup /user:DOMAIN\user password
+bsafe_recovery.exe list --repo Z:\backup --no-reg
+
+# Or use --connect
+bsafe_recovery.exe list --repo \\NAS\backup --connect \\NAS\backup --user DOMAIN\user --pass password --no-reg</pre>
+
+      <h2>Different Hardware Restore (DHR)</h2>
+      <p>When restoring to hardware with a different storage controller, add <code>--dhr</code> to inject boot-critical drivers into the offline volume. This prevents STOP 0x7B blue-screens on first boot. DHR is especially useful in WinPE bare-metal recovery scenarios.</p>
+      <pre>bsafe_recovery.exe restore --repo \\NAS\backup --latest --out \\.\PhysicalDrive0 --format raw --boot --dhr --no-reg</pre>
+      <p>See <a href="DHR.html">Different Hardware Restore (DHR)</a> for full details and custom driver options.</p>
+
+      <h2>WinPE reboots or exits right after <code>wpeinit</code></h2>
+      <p><strong>Startup chain finished too early.</strong> <code>startnet.cmd</code> uses <code>start /wait</code> on <code>wscript</code> so WinPE does not exit until the UI closes. <code>BootHidden.vbs</code> must <strong>wait</strong> on <code>bsafe_recovery_ui.exe</code>. <code>LaunchRecoveryUi.vbs</code> also uses <code>WshShell.Run</code> with wait when used manually.</p>
+      <p><strong>Black screen: winpeshl.ini / no commands launched.</strong> Rebuild with a current <code>Build-RecoveryIso.ps1</code> that does <strong>not</strong> overwrite <code>winpeshl.ini</code>. Older builds that replaced it with a malformed <code>[LaunchApps]</code> line cause this error on some ADK versions.</p>
+      <p><strong>Other causes</strong> (if it still reboots): a bugcheck during PnP or display (disable automatic restart in firmware or boot options to read the stop code), bad or wrong-architecture drivers under <code>BSAFE-PE-Drivers</code>, faulty USB/RAM, or Secure Boot blocking an unsigned boot component. Check <code>X:\Windows\System32\wpeinit.log</code> on WinPE when you can break into a command prompt.</p>
+
+      <h2>Linux live recovery alternative</h2>
+      <p>For a second recovery path with a strong Wi‑Fi stack and a localhost web console (no WPF), see <a href="BSAFE_LINUX_RECOVERY.html">BSAFE Linux recovery (live ISO)</a>.</p>
+
+      <h2>Encrypted repositories and escrow</h2>
+      <p>In WinPE, use <code>--password</code> (for example <code>env:</code>, <code>file:</code>, or <code>stdin</code>) or <code>--recovery-escrow</code> with <code>--recovery-password</code> the same as on the full agent. Create escrow files and recovery kits on a working Windows install (BSAFE Agent <strong>Manage</strong> tab or <code>bsafe.exe recovery-kit</code>), then copy the <code>.bsescrow</code> and passphrase to secure media for break-glass use. Guide: <a href="../../user/USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a>.</p>
+
+      <h2>Tips</h2>
+      <ul>
+        <li>Always verify a backup before relying on it for bare-metal restore.</li>
+        <li>Keep a copy of <code>bsafe_recovery.exe</code> alongside the backup repository so it is always available.</li>
+        <li>Use <code>--best-effort</code> on restore if you suspect some pack data may be missing or corrupt; it will zero-fill gaps instead of failing.</li>
+        <li>Use <code>show-machine-info</code> (in the full <code>bsafe.exe</code>) before recovery to check the original machine's hardware layout for Hyper-V VM creation.</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

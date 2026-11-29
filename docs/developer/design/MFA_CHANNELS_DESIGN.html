@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MFA Channels Design (Future)</title>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../../README.html">Docs index</a> / Design</div>
+      <h1>MFA Channels Design (Future)</h1>
+      <p class="lead"><strong>Purpose:</strong> Extend MFA beyond email to SMS and Authenticator apps (TOTP). Document the design for later implementation.</p>
+
+      <h2>1. Current State</h2>
+      <ul>
+        <li><strong>Email:</strong> Subject and body configurable via <code>email_templates</code> in config. Placeholders: <code>{code}</code>, <code>{site_name}</code>.</li>
+        <li><strong>Channel:</strong> Email only. Codes sent via SMTP or logged to error_log.</li>
+      </ul>
+
+      <h2>2. Configurable Templates (Email)</h2>
+      <p>In <code>config.php</code>:</p>
+      <pre><code>'email_templates' => [
+    'signup'         => ['subject' => 'Verify your email', 'body_text' => '...', 'body_html' => '...'],
+    'login_mfa'      => ['subject' => 'Login code', 'body_text' => '...', 'body_html' => '...'],
+    'password_reset' => ['subject' => 'Reset password', 'body_text' => '...', 'body_html' => '...'],
+],</code></pre>
+      <p>Placeholders: <code>{code}</code>, <code>{site_name}</code>.</p>
+
+      <h2>3. Future: SMS</h2>
+      <ul>
+        <li><strong>Provider:</strong> Twilio, AWS SNS, or similar.</li>
+        <li><strong>Config:</strong> <code>sms_provider</code>, <code>sms_account_sid</code>, <code>sms_auth_token</code>, <code>sms_from_number</code>.</li>
+        <li><strong>Templates:</strong> <code>sms_templates</code> with <code>{code}</code> placeholder. Character limit (e.g. 160).</li>
+        <li><strong>User preference:</strong> Per-user: email, SMS, or both. Stored in <code>user_profiles</code>.</li>
+        <li><strong>API:</strong> Same MFA flow; <code>bsafe_send_mfa()</code> selects channel from user preference.</li>
+      </ul>
+
+      <h2>4. Future: Authenticator Apps (TOTP)</h2>
+      <ul>
+        <li><strong>Standard:</strong> TOTP (RFC 6238). Compatible with Google Authenticator, Authy, Microsoft Authenticator.</li>
+        <li><strong>Setup:</strong> User scans QR or enters secret; server stores hashed secret per user.</li>
+        <li><strong>Verify:</strong> User enters 6-digit code from app. No outbound message; server validates against shared secret.</li>
+        <li><strong>Config:</strong> No SMTP/SMS needed for TOTP. Optional: backup codes for recovery.</li>
+        <li><strong>Storage:</strong> <code>user_profiles</code> or new table: <code>totp_secret_hash</code>, <code>totp_enabled</code>, <code>backup_codes_hash</code>.</li>
+      </ul>
+
+      <h2>5. Channel Selection</h2>
+      <table>
+        <thead><tr><th>Channel</th><th>Outbound?</th><th>Configurable templates?</th><th>User preference?</th></tr></thead>
+        <tbody>
+          <tr><td>Email</td><td>Yes</td><td>Yes (subject, body)</td><td>Yes</td></tr>
+          <tr><td>SMS</td><td>Yes</td><td>Yes (body)</td><td>Yes</td></tr>
+          <tr><td>TOTP</td><td>No</td><td>N/A</td><td>Yes</td></tr>
+        </tbody>
+      </table>
+      <p>User can enable one or more. Priority when multiple: TOTP first (no cost, instant), then SMS, then email.</p>
+
+      <h2>6. Work Items (To Be Done Later)</h2>
+      <ol>
+        <li>SMS: Twilio/SNS integration, config, templates, user preference.</li>
+        <li>TOTP: QR generation, secret storage, verification, backup codes.</li>
+        <li>Admin UI: template editor for email/SMS; channel enable/disable.</li>
+        <li>User Account: MFA channel selection (email, SMS, TOTP).</li>
+      </ol>
+
+      <p class="text-muted">Design for future implementation. Email templates implemented; SMS and TOTP not started.</p>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Fragment>
+    <Binary Id="MgrJoinBannerBmp" SourceFile="resources\bannrbmp.bmp" />
+    <Property Id="ManagerJoinBannerBitmap" Value="MgrJoinBannerBmp" />
+    <UI Id="ManagerJoinUI">
+      <!-- Welcome first; Next routing overridden below. -->
+      <Dialog Id="BsafeChoiceDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="[ManagerJoinBannerBitmap]" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\BsafeTitleFont}[ProductName] Setup" />
+        <Control Id="ChoiceDesc" Type="Text" X="25" Y="54" Width="320" Height="30" NoPrefix="yes" Text="Select an option and click Next to continue." />
+        <Control Id="BtnUpgrade" Type="PushButton" X="25" Y="85" Width="320" Height="17" Default="yes" Text="Upgrade" DisableCondition="BSAFE_UPGRADE_DISABLED">
+          <Publish Property="BSAFE_CHOICE" Value="2" />
+          <Publish Event="NewDialog" Value="LicenseAgreementDlg" />
+        </Control>
+        <Control Id="BtnRemove" Type="PushButton" X="25" Y="103" Width="320" Height="17" Text="Uninstall">
+          <Publish Property="BSAFE_DO_REMOVE" Value="1" />
+          <Publish Property="BSAFE_CHOICE" Value="3" />
+          <Publish Event="NewDialog" Value="ConfirmRemoveDlg" />
+        </Control>
+        <Control Id="BottomLine2" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="BackBtn" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
+          <Publish Event="NewDialog" Value="WelcomeDlg" />
+        </Control>
+        <!-- Next is permanently disabled (use Upgrade or Uninstall). The
+             never-firing Publish below exists only so ICE17 sees a row in
+             the ControlEvent table for this PushButton. Without it, ICE17
+             rejects "Do Nothing" buttons and Release validation fails. -->
+        <Control Id="NextBtn" Type="PushButton" X="236" Y="243" Width="56" Height="17" Text="&amp;Next" DisableCondition="1=1">
+          <Publish Property="BSAFE_NEXT_BTN_NOOP" Value="0" Condition="0=1" />
+        </Control>
+        <Control Id="CancelBtn" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <Dialog Id="ConfirmRemoveDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="[ManagerJoinBannerBitmap]" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\BsafeTitleFont}Uninstall [ProductName]" />
+        <Control Id="RemoveDesc" Type="Text" X="25" Y="54" Width="320" Height="50" NoPrefix="yes" Text="[ProductName] will be removed from your computer. Click Remove to begin." />
+        <Control Id="BottomLineRemove" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="BackRemoveBtn" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
+          <Publish Event="NewDialog" Value="BsafeChoiceDlg" />
+        </Control>
+        <Control Id="RemoveBtn" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Remove">
+          <Publish Event="DoAction" Value="CA_StartUninstallExisting" Order="1" Condition="BSAFE_INSTALLED_PRODUCT_CODE" />
+          <Publish Event="EndDialog" Value="Exit" Order="2" />
+        </Control>
+        <Control Id="CancelRemoveBtn" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <Dialog Id="ManagerJoinDlg" Width="370" Height="270" Title="Select a Management Option">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="[ManagerJoinBannerBitmap]" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\BsafeTitleFont}Select a Management Option" />
+
+        <Control Id="MgrTlsIntro" Type="Text" X="25" Y="44" Width="320" Height="28" NoPrefix="yes" Text="Connect this agent to a fleet manager (removed) (optional). For HTTPS Managers on internal networks, use the TLS option below when the certificate is not from a public CA." />
+
+        <Control Id="JoinGroup" Type="RadioButtonGroup" X="25" Y="76" Width="320" Height="40" Property="MANAGER_JOIN">
+          <RadioButtonGroup Property="MANAGER_JOIN">
+            <RadioButton Value="1" X="0" Y="0" Width="300" Height="15" Text="Yes, join a Manager" />
+            <RadioButton Value="2" X="0" Y="18" Width="300" Height="15" Text="No, install standalone" />
+          </RadioButtonGroup>
+        </Control>
+
+        <Control Id="UrlLabel" Type="Text" X="25" Y="124" Width="320" Height="12" Text="Manager URL:" />
+        <Control Id="UrlEdit" Type="Edit" X="25" Y="137" Width="320" Height="18" Property="MANAGER_SERVER_URL" />
+
+        <Control Id="KeyLabel" Type="Text" X="25" Y="161" Width="320" Height="12" Text="Connection Key:" />
+        <Control Id="KeyEdit" Type="Edit" X="25" Y="174" Width="320" Height="18" Property="MANAGER_JOIN_KEY" />
+
+        <!-- Default: OFF. We deliberately do not preselect this. Skipping
+             cert verification disables the only protection the agent has
+             against a network attacker impersonating the Manager. The
+             property is set to "0" in Product.wxs when the user does not
+             tick the box, so the registry value is always written. -->
+        <Control Id="SkipCertCheck" Type="CheckBox" X="25" Y="198" Width="320" Height="14" Property="MANAGER_SKIP_CERT_VERIFY" CheckBoxValue="1" Text="Do not verify Manager TLS certificate (advanced)" />
+        <Control Id="SkipCertWarn" Type="Text" X="40" Y="214" Width="305" Height="20" NoPrefix="yes" Text="{\BsafeWarnFont}Warning: Disables protection against impersonation. Only enable for self-signed or private-CA Managers on a trusted network." />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="BakBtn" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
+          <Publish Event="NewDialog" Value="WelcomeDlg" Order="1" Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
+          <Publish Event="NewDialog" Value="BsafeChoiceDlg" Order="2" Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
+        </Control>
+        <Control Id="NxtBtn" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
+          <Publish Event="NewDialog" Value="LicenseAgreementDlg" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- Welcome Next: join dialog if new install, else upgrade/remove choice. -->
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="LicenseAgreementDlg" Order="1" Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="BsafeChoiceDlg" Order="2" Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
+      <!-- License Back: Order 999 overrides stock WixUI (WIX0130 if duplicated). -->
+      <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="999" Condition="NOT BSAFE_CURRENT_INSTALL_EXISTS" />
+      <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="BsafeChoiceDlg" Order="1000" Condition="BSAFE_CURRENT_INSTALL_EXISTS" />
+      <!-- Verify Back to folder page when not full remove (stock handles uninstall). -->
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="InstallDirDlg" Order="999" Condition="REMOVE &lt;&gt; &quot;ALL&quot;" />
+
+      <!-- Optional launch on Finish (checkbox, not silent/uninstall/Server Core without GUI override). -->
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="CA_LaunchAgentUiExit" Order="999"
+        Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = &quot;1&quot; AND REMOVE &lt;&gt; &quot;ALL&quot; AND NOSTART &lt;&gt; &quot;1&quot; AND UILevel &lt;&gt; 2 AND (BSAFE_WINDOWS_INSTALLATION_TYPE &lt;&gt; &quot;Server Core&quot; OR BSAFE_INSTALL_AGENT_GUI = &quot;1&quot;)" />
+
+      <!-- No custom first dialog: WixUI_InstallDir shows WelcomeDlg first; we override WelcomeDlg Next to go to BsafeChoiceDlg. -->
+    </UI>
+  </Fragment>
+</Wix>

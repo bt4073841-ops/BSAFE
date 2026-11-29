@@ -1,0 +1,67 @@
+#!/bin/sh
+# Failsafe Wi-Fi bring-up: rfkill + driver probe, then NetworkManager.
+# NetworkManager owns association, DHCP, and DNS. Do not start iwd.
+set +e
+LOG=/run/bsafe-wifi-stack.log
+umask 022
+
+_has_wlan() {
+  command -v ip >/dev/null 2>&1 || return 1
+  ip -br link 2>/dev/null | grep -q '^wl'
+}
+
+_start_nm() {
+  command -v systemctl >/dev/null 2>&1 || return 0
+  systemctl reset-failed NetworkManager.service 2>/dev/null || true
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 90 systemctl start NetworkManager.service 2>&1 || true
+  else
+    systemctl start NetworkManager.service 2>&1 || true
+  fi
+}
+
+{
+  echo "bsafe-wifi-stack: start $(date -Is 2>/dev/null || date)"
+  /usr/local/sbin/bsafe-wifi-ready
+  echo "bsafe-wifi-stack: starting NetworkManager (do not wait for wl* first)"
+  _start_nm
+  sleep 1
+  /usr/local/sbin/bsafe-wifi-driver-probe-once
+  if command -v nmcli >/dev/null 2>&1; then
+    nmcli -t -f DEVICE,TYPE,STATE device status 2>&1 || true
+  fi
+  nm_state="unknown"
+  if command -v systemctl >/dev/null 2>&1; then
+    nm_state=$(systemctl is-active NetworkManager.service 2>/dev/null || true)
+  fi
+  echo "bsafe-wifi-stack: first pass done (NetworkManager=${nm_state:-unknown})"
+} >>"$LOG" 2>&1
+(
+  i=0
+  while [ "$i" -lt 90 ]; do
+    if _has_wlan; then
+      echo "bsafe-wifi-stack: wlan netdev present after ${i}s"
+      break
+    fi
+    BSAFE_WIFI_PROBE_QUICK=1 /usr/local/sbin/bsafe-wifi-driver-probe-once
+    sleep 4
+    i=$((i + 4))
+  done
+  if ! _has_wlan; then
+    echo "bsafe-wifi-stack: WARNING: no wl* netdev after 90s background wait"
+  fi
+  # Ensure NM is up after late radio bind (never restart a healthy daemon).
+  if command -v systemctl >/dev/null 2>&1; then
+    st=$(systemctl is-active NetworkManager.service 2>/dev/null || true)
+    if [ "$st" != "active" ]; then
+      echo "bsafe-wifi-stack: NetworkManager not active (${st}); starting again"
+      _start_nm
+    fi
+  fi
+  sleep 60
+  /usr/local/sbin/bsafe-wifi-driver-probe-once
+  sleep 90
+  /usr/local/sbin/bsafe-wifi-driver-probe-once
+) >>"$LOG" 2>&1 &
+chmod 0644 "$LOG" 2>/dev/null || true
+exit 0

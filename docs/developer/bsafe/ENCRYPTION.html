@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Encryption at Rest</title>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../../README.html">Docs index</a> / BSAFE</div>
+      <h1>Encryption at Rest</h1>
+      <p>BSAFE optionally encrypts chunk payloads in pack files using AES-256-GCM. Index and manifest metadata remain plaintext for structure and dedup operation.</p>
+
+      <h2>Design</h2>
+      <ul>
+        <li>Cipher: AES-256-GCM, 12-byte IV, 16-byte tag.</li>
+        <li>Key derivation: PBKDF2-HMAC-SHA256 with per-repo salt and iteration count.</li>
+        <li>Marker: <code>repo/manifests/repo.encrypted</code> stores version/salt/iterations.</li>
+        <li>Chunk layout: <code>IV || ciphertext || tag</code>.</li>
+      </ul>
+
+      <h2>What is encrypted</h2>
+      <ul><li>Chunk payload data in <code>.bspack</code> files.</li></ul>
+
+      <h2>What is not encrypted</h2>
+      <ul>
+        <li><code>index.bsi</code>, manifests, encryption marker, repo metadata layout.</li>
+      </ul>
+
+      <h2>Command behavior</h2>
+      <p>Encrypted repos require password for <code>restore</code>, <code>verify</code>, <code>get</code>, and <code>repack</code>. <code>gc</code>, <code>list</code>, and status views can run without decrypting payloads.</p>
+      <h2>See also</h2>
+      <ul>
+        <li><strong>Operators:</strong> <a href="../../user/USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a> (BSAFE Agent Manage tab, <code>recovery-kit</code> CLI, <code>.bsescrow</code>).</li>
+        <li><strong>Implementation and vault policy:</strong> <a href="../CREDENTIALS_AND_PASSWORDS.html">Credentials and passwords</a>.</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

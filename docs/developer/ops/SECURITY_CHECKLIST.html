@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE Production Security Checklist</title>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../../README.html">Docs index</a> / Operations</div>
+      <h1>BSAFE Production Security Checklist</h1>
+      <p class="lead">Use before going live.</p>
+
+      <h2>Licensing (PHP)</h2>
+      <ul>
+        <li><input type="checkbox"> <code>config.php</code> exists (not using config.sample fallback)</li>
+        <li><input type="checkbox"> <code>auth_secret</code> optional (auto-generated if unset); or set and not dev default</li>
+        <li><input type="checkbox"> <code>admin_password</code> changed from default (<code>Bsafe@data</code>)</li>
+        <li><input type="checkbox"> <code>config.php</code> and <code>lic-data/</code> not in version control</li>
+        <li><input type="checkbox"> <code>bsafebugs.php</code> removed or renamed if not needed (blocked by .htaccess; localhost-only)</li>
+        <li><input type="checkbox"> HTTPS enabled; <code>site_url</code> points to public URL</li>
+        <li><input type="checkbox"> Stripe/PayPal keys stored in Admin or env, not committed</li>
+        <li><input type="checkbox"> Session timeout configured (Admin &gt; Site &gt; Session timeout)</li>
+        <li><input type="checkbox"> Rate limiting enabled (default: login, checkout, support throttles)</li>
+      </ul>
+
+      <h2>fleet manager (removed)</h2>
+      <ul>
+        <li><input type="checkbox"> <code>bsafe-server-data/</code> not in version control (api_key, pfxkey, users.bst)</li>
+        <li><input type="checkbox"> API key generated per deployment; not shared across environments</li>
+        <li><input type="checkbox"> HTTPS with valid cert (not <code>--no-tls</code> in production)</li>
+        <li><input type="checkbox"> Firewall: only allow Manager port from agents</li>
+      </ul>
+
+      <h2>BSAFE Service</h2>
+      <ul>
+        <li><input type="checkbox"> <code>LocalIpcTrustMode</code> is <code>enforced</code> or <code>permissive</code> (not <code>off</code>)</li>
+        <li><input type="checkbox"> Service runs under LocalSystem or dedicated account</li>
+        <li><input type="checkbox"> Registry: <code>HKLM\SOFTWARE\bsafe\Config</code> protected</li>
+      </ul>
+
+      <h2>Agent / Backup</h2>
+      <ul>
+        <li><input type="checkbox"> Encryption password: use <code>--password env:VAR</code> or <code>--password file:path</code> (not literal on command line)</li>
+        <li><input type="checkbox"> Encryption password: minimum 8 characters</li>
+        <li><input type="checkbox"> Repo credentials: stored via Windows Credential Manager (not plain text)</li>
+        <li><input type="checkbox"> <code>--exclude</code> path specs: no <code>..</code> (path traversal)</li>
+      </ul>
+
+      <h2>General</h2>
+      <ul>
+        <li><input type="checkbox"> No default secrets in production</li>
+        <li><input type="checkbox"> Logs do not contain passwords or API keys</li>
+        <li><input type="checkbox"> Backup and restore tested with encryption</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

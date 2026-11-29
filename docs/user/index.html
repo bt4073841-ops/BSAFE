@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE User Documentation</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">User documentation</span>
+    <nav class="doc-nav"><a href="../README.html">Docs home</a> &nbsp;|&nbsp; <a href="../developer/index.html">Developer docs</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <h1>User documentation</h1>
+      <p class="lead">Guides and reference for BSAFE Agent (desktop), fleet manager (removed) (browser), the licensing portal, and the <code>bsafe.exe</code> command line.</p>
+      <p style="color:#6b7a99;font-size:0.95rem;">New here? Start with <a href="USER_GETTING_STARTED.html">Getting started</a>. Install package is usually <code>bsafe_agent.msi</code>.</p>
+
+      <h2>Quick start and UI map</h2>
+      <ul>
+        <li><a href="USER_GETTING_STARTED.html">Getting started</a> – Install, service, license, Manager, first backup</li>
+        <li><a href="USER_CONFIGURATOR_REFERENCE.html">BSAFE Agent UI map</a> – Every main section and label</li>
+        <li><a href="USER_SCREENSHOT_PREVIEW.html">Screenshot preview</a> – Images used across these pages</li>
+      </ul>
+
+      <h2>BSAFE Agent (desktop)</h2>
+      <ul>
+        <li><a href="USER_CONFIGURATOR_REFERENCE.html">UI map</a> – Every section, labels, service name</li>
+        <li><a href="USER_LOCAL_APP_LICENSING.html">Licensing</a> – Activate, refresh, status, clear cache</li>
+        <li><a href="USER_LOCAL_APP_PLANS.html">Backup and plans</a> – Destinations, sources, encryption, Repo browser, schedules, catch-up</li>
+        <li><a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html">Activation and connection</a> – License server or Manager reachability</li>
+        <li><a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a> – Manage tab, <code>%ProgramData%\BSAFE\Agent\Escrow</code>, CLI <code>recovery-kit</code>, break-glass for encrypted repos</li>
+        <li><a href="USER_FLASHBACK.html">BSAFE Flashback</a> – Explorer add-on (<code>bsafe_flashback.msi</code>): list previous file versions and restore / Save as. Folder recover not in this release.</li>
+        <li><a href="USER_LIVEGUARD.html">BSAFE LiveGuard</a> – Explorer add-on (<code>bsafe_liveguard.msi</code>): short-lived local crash copies for open files (not backup-repo history).</li>
+        <li><a href="USER_RECOVERY_USB_WINPE_SETUP.html">Recovery USB (WinPE)</a> – Install ADK and WinPE, then use BSAFE PE Builder to create a bootable recovery stick or ISO</li>
+        <li><a href="../developer/bsafe/BSAFE_LINUX_RECOVERY.html">Recovery ISO (Linux live)</a> – Build the BSAFE Linux USB/ISO (Wi‑Fi, web console); developer-oriented but includes operator boot and usage notes</li>
+      </ul>
+
+      <h2>fleet manager (removed) (browser)</h2>
+      <p style="font-size:0.95rem;color:#8b9fc9;margin:0.5rem 0 1rem 0;"><strong>Note:</strong> Recovery kit and offline escrow are created on each BSAFE Agent (<strong>Manage</strong> tab or CLI), not in the Manager browser UI. See <a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a>.</p>
+      <ul>
+        <li><a href="USER_LOCAL_MANAGER_GUIDE.html">Manager guide</a> – Sign in, dashboard, join keys, settings, audit</li>
+        <li><a href="USER_MANAGER_RECOVER_REMOTE.html">Recover and remote browsing</a> – Recover tab, browse agent computer, manifest browse, Commands</li>
+        <li><a href="DOCUMENTATION_SERVER.html">Manager reference</a> – Install, TLS, API, storage (long-form)</li>
+      </ul>
+
+      <h2>Portal and licensing server</h2>
+      <ul>
+        <li><a href="USER_PORTAL_USER_GUIDE.html">Portal user guide</a> – Account, store, downloads, alerts, support</li>
+        <li><a href="DOCUMENTATION_LICENSING_SERVER.html">Licensing and portal overview</a> – Deployment-oriented reference</li>
+      </ul>
+
+      <h2>Command line (full reference)</h2>
+      <ul>
+        <li><a href="DOCUMENTATION.html">Agent command reference</a> – All <code>bsafe.exe</code> commands and options (includes Server Core)</li>
+      </ul>
+
+      <h2>Troubleshooting</h2>
+      <ul>
+        <li><a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html">Activation and connection</a></li>
+      </ul>
+
+      <h2>Screenshot capture (maintainers)</h2>
+      <p style="font-size:0.95rem;color:#9eb1cf;">Scripts and requirements: <code>tools/README_DOC_SCREENSHOTS.md</code>, <code>tools/requirements-doc-capture.txt</code>. Image checklist: <a href="images/README.md"><code>images/README.md</code></a>.</p>
+
+      <h2>Legal</h2>
+      <ul>
+        <li><a href="../legal/USER_AGREEMENT.txt">User agreement</a></li>
+        <li><a href="../legal/LICENSE.txt">License</a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &copy; 2026 .</footer>
+</body>
+</html>

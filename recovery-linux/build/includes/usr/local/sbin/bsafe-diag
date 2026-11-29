@@ -1,0 +1,79 @@
+#!/bin/sh
+# BSAFE recovery live: one-shot diagnostic bundle for support (tty1: less /tmp/bsafe-diag.txt).
+OUT=/tmp/bsafe-diag.txt
+{
+  echo "=== BSAFE recovery diagnostics $(date -Is 2>/dev/null || date) ==="
+  echo
+  echo "--- uname ---"
+  uname -a
+  echo
+  echo "--- cmdline ---"
+  cat /proc/cmdline 2>/dev/null || true
+  echo
+  echo "--- bsafe-recovery ---"
+  bsafe-recovery version 2>&1 || true
+  echo
+  echo "--- api health ---"
+  if command -v curl >/dev/null 2>&1; then
+    curl -sS --max-time 3 http://127.0.0.1:8765/api/health 2>&1 || echo "(web ui not responding)"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO- --timeout=3 http://127.0.0.1:8765/api/health 2>&1 || echo "(web ui not responding)"
+  else
+    echo "(curl/wget not available)"
+  fi
+  echo
+  echo "--- systemd (bsafe*) ---"
+  systemctl is-active bsafe-usb-automount-ready bsafe-wifi-stack bsafe-deferred-storage bsafe-recovery-web lightdm NetworkManager 2>&1 || true
+  echo
+  echo "--- network stack (must not block boot) ---"
+  systemctl is-active systemd-networkd systemd-timesyncd systemd-resolved iwd 2>&1 || true
+  systemctl is-enabled NetworkManager systemd-networkd 2>&1 || true
+  echo
+  echo "--- NetworkManager / wifi stack ---"
+  systemctl status NetworkManager --no-pager -l 2>&1 | tail -25 || true
+  journalctl -u NetworkManager -b --no-pager 2>&1 | tail -40 || true
+  journalctl -u bsafe-wifi-stack -b --no-pager 2>&1 | tail -20 || true
+  echo "--- /run/bsafe-wifi-stack.log ---"
+  tail -40 /run/bsafe-wifi-stack.log 2>/dev/null || echo "(no wifi stack log)"
+  echo "--- /run/bsafe-wifi-driver-probe.log ---"
+  tail -40 /run/bsafe-wifi-driver-probe.log 2>/dev/null || echo "(no wifi probe log)"
+  echo
+  echo "--- Wi-Fi (ip / nmcli) ---"
+  ip -br link 2>&1 || true
+  ip -br addr 2>&1 || true
+  if [ -x /usr/local/sbin/bsafe-wifi-status ]; then
+    /usr/local/sbin/bsafe-wifi-status 2>&1 || true
+  fi
+  if [ -f /etc/NetworkManager/conf.d/99-bsafe-recovery.conf ]; then
+    echo "--- /etc/NetworkManager/conf.d/99-bsafe-recovery.conf ---"
+    cat /etc/NetworkManager/conf.d/99-bsafe-recovery.conf 2>/dev/null || true
+  fi
+  echo
+  echo "--- DNS (NetworkManager; systemd-resolved must be inactive) ---"
+  systemctl is-active systemd-resolved 2>&1 || true
+  ls -la /etc/resolv.conf 2>&1 || true
+  cat /etc/resolv.conf 2>/dev/null || true
+  echo
+  echo "--- firewall (recovery image: none expected) ---"
+  systemctl is-active ufw nftables 2>&1 || true
+  if command -v nft >/dev/null 2>&1; then
+    nft list ruleset 2>&1 | head -40 || true
+  elif command -v iptables >/dev/null 2>&1; then
+    iptables -L -n 2>&1 | head -40 || true
+  else
+    echo "(no nft/iptables)"
+  fi
+  echo
+  echo "--- logind power key ---"
+  loginctl list-inhibitors 2>&1 || true
+  echo
+  echo "--- storage ---"
+  lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINTS,MODEL 2>&1 || true
+  echo
+  echo "--- touchpad / input ---"
+  cat /run/bsafe-touchpad-enable.log 2>/dev/null | tail -30 || true
+  echo
+  echo "=== end ==="
+} >"$OUT" 2>&1
+echo "Wrote $OUT"
+ls -la "$OUT" 2>/dev/null || true

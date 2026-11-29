@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildThisFileDirectory)Bsafe.Artifacts.props" Condition="Exists('$(MSBuildThisFileDirectory)Bsafe.Artifacts.props')" />
+
+  <!-- Version: four-part x.y.z.build for Windows VERSIONINFO. Bump for each shipped build.
+       Resolution order (first non-empty wins):
+         1. /p:BsafeVersion=1.2.3.4 on the msbuild command line (developer override).
+         2. $(BSAFE_VERSION_OVERRIDE) environment variable (CI passes this, see
+            .github/workflows/windows-msbuild.yml; the value is derived from the
+            release tag for tagged pushes, otherwise 0.0.<runNumber>.<runAttempt>
+            so every CI artifact has a unique, traceable VERSIONINFO).
+         3. The fallback "0.1.0.0" below, which is what local "F5 in Visual
+            Studio" builds get. The audit (3.7 P2) flagged that this fallback
+            was always shipping in CI as well; that is fixed by the env var
+            in step 2.
+  -->
+  <PropertyGroup>
+    <BsafeVersion Condition="'$(BsafeVersion)' == ''">$(BSAFE_VERSION_OVERRIDE)</BsafeVersion>
+    <BsafeVersion Condition="'$(BsafeVersion)' == ''">0.1.0.0</BsafeVersion>
+  </PropertyGroup>
+
+  <!-- Native C++: one flat output dir per platform+configuration under artifacts\native\ -->
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.vcxproj'">
+    <OutDir>$(BsafeArtifactRoot)\native\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(BsafeArtifactRoot)\obj\native\$(MSBuildProjectName)\$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+
+  <!--
+    BENDOC "smaller things": treat compiler warnings as errors in C++.
+
+    Defaults to ON for every .vcxproj in the solution. The native tree
+    is warning-clean at Level3 today (validated by rebuilding every
+    project with /WX during the audit), so any new warning a future PR
+    introduces fails the build loudly instead of accumulating into the
+    "we have 47 warnings, ignore them" pattern that 9 of 10 long-lived
+    C++ codebases drift into.
+
+    Opt-out:
+      * Set BsafeNativeWarningsAsErrors=false on the msbuild command
+        line if you genuinely need to ship a build with an unsolvable
+        warning (rare; prefer #pragma warning(suppress: NNNN) at the
+        exact call site so the suppression is auditable).
+      * The legacy BSAFE_UNUSED_SCAN / BSAFE_DEADCODE_AUDIT opt-in
+        groups in bsafe.vcxproj already bump to Level4; this top-level
+        default complements them rather than fighting them.
+
+    Note: we do NOT bump WarningLevel from Level3 to Level4 globally
+    here. Level4 introduces a lot of unsigned/signed and noexcept
+    diagnostics that would need a tree-wide audit before they could
+    be made fatal; doing both at once would force "disable a bunch of
+    warnings to keep the build green" which defeats the whole point.
+  -->
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.vcxproj'">
+    <BsafeNativeWarningsAsErrors Condition="'$(BsafeNativeWarningsAsErrors)' == ''">true</BsafeNativeWarningsAsErrors>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(MSBuildProjectExtension)' == '.vcxproj' and '$(BsafeNativeWarningsAsErrors)' == 'true'">
+    <ClCompile>
+      <TreatWarningAsError>true</TreatWarningAsError>
+    </ClCompile>
+  </ItemDefinitionGroup>
+
+  <!-- .NET SDK projects: final outputs under artifacts\bin\<ProjectName>\ (intermediates stay under each project's obj\ so WPF codegen is not duplicated). -->
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj' And '$(UsingMicrosoftNETSdk)' == 'true'">
+    <BaseOutputPath>$(BsafeArtifactRoot)\bin\$(MSBuildProjectName)\</BaseOutputPath>
+  </PropertyGroup>
+
+  <!-- Writes bsafe\bsafe_version.h before ClCompile (.vcxproj only). -->
+  <Target Name="GenerateBsafeVersionHeader" BeforeTargets="ClCompile" Condition="'$(MSBuildProjectExtension)' == '.vcxproj'">
+    <PropertyGroup>
+      <_BsafeVerComma>$([System.String]::Copy('$(BsafeVersion)').Replace('.', ','))</_BsafeVerComma>
+      <_BsafeVerHeaderPath>$(MSBuildThisFileDirectory)bsafe\bsafe_version.h</_BsafeVerHeaderPath>
+      <_BsafeVerHeaderContent>#pragma once
+
+#define VER_FILEVERSION             $(_BsafeVerComma)
+#define VER_FILEVERSION_STR         "$(BsafeVersion)"
+
+#define VER_PRODUCTVERSION          $(_BsafeVerComma)
+#define VER_PRODUCTVERSION_STR      "$(BsafeVersion)"
+</_BsafeVerHeaderContent>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_BsafeVerHeaderPath)" Lines="$(_BsafeVerHeaderContent)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <!-- bsafe_manager: refresh embedded_static.h from bsafe_manager\static\ -->
+  <Target Name="GenerateManagerEmbeddedStatic" BeforeTargets="ClCompile" Condition="'$(MSBuildProjectName)' == 'bsafe_manager'">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)bsafe_manager\generate_embedded.ps1&quot;" />
+  </Target>
+</Project>

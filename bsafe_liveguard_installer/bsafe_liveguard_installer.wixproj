@@ -1,0 +1,66 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x64</Platform>
+    <OutputName>bsafe_liveguard</OutputName>
+    <OutputType>Package</OutputType>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <SuppressIces>ICE61;ICE03</SuppressIces>
+    <SuppressValidation Condition=" '$(SuppressValidation)' == '' and '$(Configuration)' != 'Release' ">true</SuppressValidation>
+    <SuppressValidation Condition=" '$(SuppressValidation)' == '' ">false</SuppressValidation>
+    <BsafeWebsite Condition="'$(BsafeWebsite)' == ''">https://www.bsafesoft.com</BsafeWebsite>
+    <BsafeLiveGuardPublishDir>$(BsafeArtifactRoot)\bin\bsafe_liveguard\x64\$(Configuration)\net8.0-windows\win-x64\</BsafeLiveGuardPublishDir>
+    <BsafeShellDll>$(BsafeArtifactRoot)\native\x64\$(Configuration)\bsafe_shell.dll</BsafeShellDll>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Recovery|x64' Or '$(Configuration)|$(Platform)'=='Recovery|ARM64'">
+    <BsafeLiveGuardPublishDir>$(BsafeArtifactRoot)\bin\bsafe_liveguard\x64\Release\net8.0-windows\win-x64\</BsafeLiveGuardPublishDir>
+    <BsafeShellDll>$(BsafeArtifactRoot)\native\x64\Release\bsafe_shell.dll</BsafeShellDll>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <OutputPath>$(BsafeArtifactRoot)\installers\bsafe_liveguard\Debug\</OutputPath>
+    <IntermediateOutputPath>$(BsafeArtifactRoot)\obj\installer\bsafe_liveguard\Debug\</IntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64' Or '$(Configuration)|$(Platform)'=='Recovery|x64'">
+    <OutputPath>$(BsafeArtifactRoot)\installers\bsafe_liveguard\Release\</OutputPath>
+    <IntermediateOutputPath>$(BsafeArtifactRoot)\obj\installer\bsafe_liveguard\Release\</IntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);BSAFE_VERSION=$(BsafeVersion);BSAFE_LIVEGUARD_DIR=$(BsafeLiveGuardPublishDir);BSAFE_SHELL_DLL=$(BsafeShellDll);BSAFE_WEBSITE=$(BsafeWebsite)</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup>
+    <CoreCompileDependsOn>PublishLiveGuardApp;BuildLiveGuardShell;PrepareSparsePackage;$(CoreCompileDependsOn)</CoreCompileDependsOn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\bsafe_installer\BsafeFriendlyProgressText.wxs" />
+    <PackageReference Include="WixToolset.UI.wixext" />
+    <PackageReference Include="WixToolset.Util.wixext" />
+  </ItemGroup>
+  <Target Name="PublishLiveGuardApp" Condition="'$(BuildingSolutionFile)' != 'true'">
+    <PropertyGroup>
+      <_LocalConfig Condition="'$(Configuration)' == '' or '$(Configuration)' == 'Recovery'">Release</_LocalConfig>
+      <_LocalConfig Condition="'$(_LocalConfig)' == ''">$(Configuration)</_LocalConfig>
+      <_PublishOut>$(BsafeArtifactRoot)\bin\bsafe_liveguard\x64\$(_LocalConfig)\net8.0-windows\win-x64</_PublishOut>
+    </PropertyGroup>
+    <Exec Command="dotnet publish &quot;$(MSBuildThisFileDirectory)..\bsafe_liveguard\bsafe_liveguard.csproj&quot; -c $(_LocalConfig) -p:Platform=x64 -r win-x64 --self-contained true -o &quot;$(_PublishOut)&quot;" />
+  </Target>
+  <Target Name="BuildLiveGuardShell" Condition="'$(BuildingSolutionFile)' != 'true'">
+    <PropertyGroup>
+      <_LocalConfig Condition="'$(Configuration)' == '' or '$(Configuration)' == 'Recovery'">Release</_LocalConfig>
+      <_LocalConfig Condition="'$(_LocalConfig)' == ''">$(Configuration)</_LocalConfig>
+    </PropertyGroup>
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;$pf86 = (Get-Item Env:\ProgramFiles`(x86`)).Value; $msb = &amp; (Join-Path $pf86 'Microsoft Visual Studio\Installer\vswhere.exe') -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1; if (-not $msb) { throw 'MSBuild not found' }; &amp; $msb '$(MSBuildThisFileDirectory)..\bsafe_shell\bsafe_shell.vcxproj' /p:Configuration=$(_LocalConfig) /p:Platform=x64 /v:minimal&quot;" />
+  </Target>
+  <Target Name="PrepareSparsePackage">
+    <MakeDir Directories="$(MSBuildThisFileDirectory)sparse\Assets" />
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)scripts\BuildSparseMsix.ps1&quot; -SparseDir &quot;$(MSBuildThisFileDirectory)sparse&quot; -ShellDll &quot;$(BsafeShellDll)&quot;" />
+  </Target>
+  <Target Name="CleanInstallerOutputs" BeforeTargets="Clean">
+    <ItemGroup>
+      <InstallerArtifacts Include="$(MSBuildThisFileDirectory)bin\**\*.msi" />
+      <InstallerArtifacts Include="$(MSBuildThisFileDirectory)bin\**\*.wixpdb" />
+      <InstallerArtifacts Include="$(BsafeArtifactRoot)\installers\bsafe_liveguard\**\*.msi" />
+      <InstallerArtifacts Include="$(BsafeArtifactRoot)\installers\bsafe_liveguard\**\*.wixpdb" />
+    </ItemGroup>
+    <Delete Files="@(InstallerArtifacts)" />
+  </Target>
+</Project>

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shared HKLM\Software\Classes type names for BSAFE-owned extensions.
+     Include inside a Component. First value is the Component KeyPath.
+     Use the same Component Guid in Agent, Manager, and Flashback so
+     MSI refcounts these keys and uninstall of one product does not
+     strip associations still owned by another.
+     Open/icon verbs live in BsafeFileTypeOpen.wxi so each product can
+     point at its own exe. -->
+<Include xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <RegistryValue Root="HKLM" Key="Software\Classes\.bst" Value="BSAFE.Store" Type="string" KeyPath="yes" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\.bst\OpenWithProgids" Name="BSAFE.Store" Value="" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Store" Value="BSAFE Store" Type="string" />
+
+  <RegistryValue Root="HKLM" Key="Software\Classes\.bse" Value="BSAFE.EncryptedStore" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\.bse\OpenWithProgids" Name="BSAFE.EncryptedStore" Value="" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.EncryptedStore" Value="BSAFE Encrypted Store" Type="string" />
+
+  <RegistryValue Root="HKLM" Key="Software\Classes\.bsm" Value="BSAFE.Manifest" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\.bsm\OpenWithProgids" Name="BSAFE.Manifest" Value="" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Manifest" Value="BSAFE Snapshot Manifest" Type="string" />
+
+  <RegistryValue Root="HKLM" Key="Software\Classes\.bdm" Value="BSAFE.DiskManifest" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\.bdm\OpenWithProgids" Name="BSAFE.DiskManifest" Value="" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.DiskManifest" Value="BSAFE Disk Manifest" Type="string" />
+
+  <RegistryValue Root="HKLM" Key="Software\Classes\.bsb" Value="BSAFE.Binary" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\.bsb\OpenWithProgids" Name="BSAFE.Binary" Value="" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Binary" Value="BSAFE Binary" Type="string" />
+
+  <RegistryValue Root="HKLM" Key="Software\Classes\.bsi" Value="BSAFE.Index" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\.bsi\OpenWithProgids" Name="BSAFE.Index" Value="" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Index" Value="BSAFE Index" Type="string" />
+
+  <RegistryValue Root="HKLM" Key="Software\Classes\.bspack" Value="BSAFE.Pack" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\.bspack\OpenWithProgids" Name="BSAFE.Pack" Value="" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Pack" Value="BSAFE Pack" Type="string" />
+
+  <RegistryValue Root="HKLM" Key="Software\Classes\.bscat" Value="BSAFE.Catalog" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\.bscat\OpenWithProgids" Name="BSAFE.Catalog" Value="" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Catalog" Value="BSAFE Catalog" Type="string" />
+</Include>

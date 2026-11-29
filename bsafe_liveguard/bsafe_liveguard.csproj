@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>$(BsafeVersion)</Version>
+    <FileVersion>$(BsafeVersion)</FileVersion>
+    <InformationalVersion>$(BsafeVersion)</InformationalVersion>
+    <Company>BSAFE Software</Company>
+    <Product>BSAFE LiveGuard</Product>
+    <Description>BSAFE LiveGuard — configure short-lived local crash copies for open files</Description>
+    <Copyright>Copyright (C) BSAFE Software</Copyright>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>BsafeLiveGuard</RootNamespace>
+    <AssemblyName>bsafe_liveguard</AssemblyName>
+    <ApplicationIcon>..\bsafe_ui\Assets\bsafe_gui.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <SelfContained>true</SelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="..\bsafe_ui\Assets\bsafe_gui.ico" Link="Assets\bsafe_gui.ico" />
+  </ItemGroup>
+</Project>

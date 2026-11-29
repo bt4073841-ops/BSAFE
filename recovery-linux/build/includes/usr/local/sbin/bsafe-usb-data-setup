@@ -1,0 +1,278 @@
+#!/bin/sh
+# Ensure a writable BSAFE folder on the recovery boot USB.
+#
+# Modes:
+#   (no args)              Detect the live boot disk. USB/removable only.
+#   --disk /dev/sdX        Use that whole disk (write-usb.sh after dd).
+#   --allow-any-bus        Skip the USB/removable check (write-usb already confirmed).
+#   --folder-only          Do not create a partition; only mkdir BSAFE on mounts.
+#
+# Never restarts services. Never touches a disk that looks like an internal OS drive.
+set +e
+LOG=/run/bsafe-usb-data-setup.log
+README=/usr/share/bsafe-recovery/BSAFE-DATA-README.txt
+MIN_FREE_MIB=64
+DISK=""
+ALLOW_ANY_BUS=0
+FOLDER_ONLY=0
+
+_log() {
+  echo "bsafe-usb-data-setup: $*" >>"$LOG" 2>/dev/null || true
+  echo "bsafe-usb-data-setup: $*"
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --disk)
+      DISK="${2:-}"
+      shift 2
+      ;;
+    --allow-any-bus)
+      ALLOW_ANY_BUS=1
+      shift
+      ;;
+    --folder-only)
+      FOLDER_ONLY=1
+      shift
+      ;;
+    -h|--help)
+      echo "Usage: $0 [--disk /dev/sdX] [--allow-any-bus] [--folder-only]"
+      exit 0
+      ;;
+    *)
+      _log "unknown argument: $1"
+      exit 1
+      ;;
+  esac
+done
+
+_ensure_folder() {
+  mp="$1"
+  [ -n "$mp" ] && [ -d "$mp" ] || return 1
+  if [ ! -w "$mp" ]; then
+    return 1
+  fi
+  mkdir -p "$mp/BSAFE" "$mp/BSAFE/screens" 2>/dev/null || return 1
+  if [ -f "$README" ] && [ ! -f "$mp/BSAFE/README.txt" ]; then
+    cp -f "$README" "$mp/BSAFE/README.txt" 2>/dev/null || true
+  fi
+  chmod 0777 "$mp/BSAFE" "$mp/BSAFE/screens" 2>/dev/null || true
+  return 0
+}
+
+_live_medium_src() {
+  for p in /lib/live/mount/medium /run/live/medium; do
+    if [ -d "$p" ] && command -v findmnt >/dev/null 2>&1; then
+      src=$(findmnt -n -o SOURCE --target "$p" 2>/dev/null | head -1)
+      if [ -n "$src" ]; then
+        echo "$src"
+        return 0
+      fi
+    fi
+  done
+  return 1
+}
+
+_base_disk() {
+  src="$1"
+  [ -n "$src" ] || return 1
+  if command -v lsblk >/dev/null 2>&1; then
+    pk=$(lsblk -n -o PKNAME "$src" 2>/dev/null | head -1 | tr -d '[:space:]')
+    if [ -n "$pk" ]; then
+      echo "/dev/$pk"
+      return 0
+    fi
+    name=$(lsblk -n -o KNAME "$src" 2>/dev/null | head -1 | tr -d '[:space:]')
+    if [ -n "$name" ]; then
+      echo "/dev/$name"
+      return 0
+    fi
+  fi
+  echo "$src"
+}
+
+_is_usb_or_removable() {
+  disk="$1"
+  [ -b "$disk" ] || return 1
+  if ! command -v lsblk >/dev/null 2>&1; then
+    return 1
+  fi
+  tran=$(lsblk -dn -o TRAN "$disk" 2>/dev/null | head -1 | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+  rm=$(lsblk -dn -o RM "$disk" 2>/dev/null | head -1 | tr -d '[:space:]')
+  [ "$tran" = "usb" ] && return 0
+  [ "$rm" = "1" ] && return 0
+  return 1
+}
+
+_looks_like_internal_os_disk() {
+  disk="$1"
+  [ -b "$disk" ] || return 0
+  # Refuse if any partition is mounted on / /home /boot.
+  if command -v lsblk >/dev/null 2>&1; then
+    if lsblk -n -o MOUNTPOINT "$disk" 2>/dev/null | grep -qxE '/|/home|/boot|/boot/.*'; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+_disk_has_bsafe_fs() {
+  disk="$1"
+  if command -v lsblk >/dev/null 2>&1; then
+    lsblk -n -o LABEL "$disk" 2>/dev/null | grep -qx 'BSAFE' && return 0
+  fi
+  return 1
+}
+
+_install_folder_on_disk_mounts() {
+  disk="$1"
+  ok=1
+  if [ -d /media/bsafe ]; then
+    for mp in /media/bsafe/*; do
+      [ -d "$mp" ] || continue
+      mountpoint -q "$mp" 2>/dev/null || continue
+      src=$(findmnt -n -o SOURCE --target "$mp" 2>/dev/null | head -1)
+      [ -n "$src" ] || continue
+      base=$(_base_disk "$src")
+      [ "$base" = "$disk" ] || continue
+      fst=$(findmnt -n -o FSTYPE --target "$mp" 2>/dev/null | head -1)
+      case "$fst" in
+        iso9660|udf) continue ;;
+      esac
+      if _ensure_folder "$mp"; then
+        _log "BSAFE folder ready at $mp/BSAFE"
+        ok=0
+      fi
+    done
+  fi
+  return "$ok"
+}
+
+_free_start_mib() {
+  disk="$1"
+  [ -b "$disk" ] || return 1
+  command -v parted >/dev/null 2>&1 || return 1
+  # Last "free" extent in MiB machine output. Fields: num:start:end:size:fs:name:flags
+  line=$(parted -s -m "$disk" unit MiB print free 2>/dev/null | awk -F: '
+    $1 ~ /^[0-9]+$/ && $5 == "free" { last=$0 }
+    END { print last }
+  ')
+  [ -n "$line" ] || return 1
+  start=$(printf '%s' "$line" | awk -F: '{print $2}' | tr -d 'MiB')
+  size=$(printf '%s' "$line" | awk -F: '{print $4}' | tr -d 'MiB')
+  start=${start%.*}
+  size=${size%.*}
+  [ -n "$start" ] && [ -n "$size" ] || return 1
+  if [ "$size" -lt "$MIN_FREE_MIB" ]; then
+    return 1
+  fi
+  echo "$start"
+}
+
+_create_data_partition() {
+  disk="$1"
+  start=$(_free_start_mib "$disk") || {
+    _log "no unused space (>= ${MIN_FREE_MIB} MiB) on $disk"
+    return 1
+  }
+  _log "creating FAT32 data partition on $disk from ${start}MiB"
+  if ! parted -s "$disk" mkpart BSAFE fat32 "${start}MiB" 100%; then
+    _log "parted mkpart failed on $disk"
+    return 1
+  fi
+  if command -v partprobe >/dev/null 2>&1; then
+    partprobe "$disk" 2>/dev/null || true
+  fi
+  if command -v udevadm >/dev/null 2>&1; then
+    udevadm settle --timeout=15 2>/dev/null || true
+  fi
+  sleep 1
+  part=""
+  i=0
+  while [ "$i" -lt 20 ]; do
+    part=$(lsblk -n -p -o NAME,TYPE "$disk" 2>/dev/null | awk '$2=="part"{n=$1} END{print n}')
+    if [ -n "$part" ] && [ -b "$part" ]; then
+      fst=$(lsblk -n -o FSTYPE "$part" 2>/dev/null | head -1 | tr -d '[:space:]')
+      if [ -z "$fst" ] || [ "$fst" = "vfat" ] || [ "$fst" = "fat32" ]; then
+        break
+      fi
+    fi
+    sleep 0.5
+    i=$((i + 1))
+  done
+  if [ -z "$part" ] || [ ! -b "$part" ]; then
+    _log "could not find new partition node on $disk"
+    return 1
+  fi
+  if command -v mkfs.vfat >/dev/null 2>&1; then
+    mkfs.vfat -F 32 -n BSAFE "$part" || {
+      _log "mkfs.vfat failed on $part"
+      return 1
+    }
+  else
+    _log "mkfs.vfat not found"
+    return 1
+  fi
+  _log "formatted $part as FAT32 label BSAFE"
+  tmp=/mnt/bsafe-usb-data
+  mkdir -p "$tmp" 2>/dev/null || true
+  if mount -t vfat "$part" "$tmp" 2>/dev/null; then
+    _ensure_folder "$tmp" || true
+    umount "$tmp" 2>/dev/null || true
+  fi
+  rmdir "$tmp" 2>/dev/null || true
+  return 0
+}
+
+# Resolve target disk.
+if [ -z "$DISK" ]; then
+  src=$(_live_medium_src) || true
+  if [ -n "$src" ]; then
+    DISK=$(_base_disk "$src")
+  fi
+fi
+
+if [ -z "$DISK" ] || [ ! -b "$DISK" ]; then
+  _log "no boot disk found (live medium not mounted yet)"
+  exit 0
+fi
+
+if [ "$ALLOW_ANY_BUS" != 1 ]; then
+  if ! _is_usb_or_removable "$DISK"; then
+    _log "refusing $DISK (not USB/removable)"
+    exit 0
+  fi
+  if _looks_like_internal_os_disk "$DISK"; then
+    _log "refusing $DISK (looks like an internal OS disk)"
+    exit 0
+  fi
+fi
+
+if [ "$FOLDER_ONLY" != 1 ] && ! _disk_has_bsafe_fs "$DISK"; then
+  if ! _install_folder_on_disk_mounts "$DISK"; then
+    _create_data_partition "$DISK" || true
+    if command -v udevadm >/dev/null 2>&1; then
+      udevadm trigger --subsystem-match=block --action=change 2>/dev/null || true
+      udevadm settle --timeout=15 2>/dev/null || true
+    fi
+    sleep 1
+  fi
+fi
+
+_install_folder_on_disk_mounts "$DISK" || true
+
+# Last chance: mount the BSAFE-labelled partition ourselves if automount has not.
+if _disk_has_bsafe_fs "$DISK"; then
+  bpart=$(lsblk -n -p -o NAME,LABEL "$DISK" 2>/dev/null | awk '$2=="BSAFE"{print $1; exit}')
+  if [ -n "$bpart" ] && [ -b "$bpart" ]; then
+    if ! findmnt -n "$bpart" >/dev/null 2>&1; then
+      if [ -x /usr/local/sbin/bsafe-usb-automount ]; then
+        /usr/local/sbin/bsafe-usb-automount "$bpart" || true
+      fi
+    fi
+    _install_folder_on_disk_mounts "$DISK" || true
+  fi
+fi
+
+chmod 0644 "$LOG" 2>/dev/null || true
+exit 0

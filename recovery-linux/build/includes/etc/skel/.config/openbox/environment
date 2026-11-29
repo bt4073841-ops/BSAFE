@@ -1,0 +1,2 @@
+# Sourced by openbox-session: Firefox uses the window manager title bar so the Bsafe Openbox theme applies.
+export MOZ_GTK_TITLEBAR_DECORATION=system

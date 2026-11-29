@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Code Review: BSAFE Local GUI, Reports, Recover - BSAFE Documentation</title>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">Web docs</a> &nbsp; <a href="../../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="index.html">Web docs</a> / <a href="../../README.html">Docs index</a> / Code review</div>
+      <h1>Code Review: BSAFE Local GUI, Reports, Recover</h1>
+      <p class="lead">Summary of issues identified and fixes applied (and remaining notes).</p>
+
+      <h2>Report email: UX and validation (Agent + Manager)</h2>
+      <ul>
+        <li><strong>Agent (local GUI):</strong> Status bar now shows the service message for report email actions: e.g. "Report settings saved", "test email sent", "test email failed (check SMTP settings)". Save requires To and SMTP host; Test runs after saving and validates delivery.</li>
+        <li><strong>Manager:</strong> Machine panel includes a "Report email (notifications)" section with form (To, From, SMTP host/port/TLS/user/password), and buttons Get config, Save, Test, Clear. Commands are queued for the agent; results appear in Command Queue.</li>
+        <li><strong>CLI:</strong> <code>report-email-test</code> command added so the Manager (and scripts) can queue a test; allowlisted in the service for <code>run_cli</code>.</li>
+      </ul>
+
+      <h2>Fixed in this pass</h2>
+
+      <h3>1. PowerShell single-quote injection (email commands)</h3>
+      <p><strong>Issue:</strong> Email addresses, From, and SMTP host were embedded in single-quoted PowerShell strings without escaping. Values containing a single quote (e.g. <code>o'brien@example.com</code>) could break the command or allow injection.</p>
+      <p><strong>Fix:</strong> Escape single quotes by replacing <code>'</code> with <code>''</code> in all user-supplied strings passed into the PowerShell <code>Send-MailMessage</code> command in <code>service_main.cpp</code> and <code>bsafe_report.cpp</code>.</p>
+
+      <h3>2. report_email_test exit code propagation</h3>
+      <p><strong>Issue:</strong> The test-email PowerShell command ended with <code>"; exit $LASTEXITCODE</code> so the closing quote terminated the <code>-Command</code> string too early.</p>
+      <p><strong>Fix:</strong> Build the script so the whole command string is one quoted block ending with <code>; exit $LASTEXITCODE"</code> inside the <code>-Command "..."</code> in <code>service_main.cpp</code>.</p>
+
+      <h3>3. Recover: duplicate filenames when restoring multiple files</h3>
+      <p><strong>Issue:</strong> Restore used only the file name for the destination path. Selecting multiple files from different folders with the same name caused the second to overwrite the first.</p>
+      <p><strong>Fix:</strong> In <code>MainWindow.cs</code> <code>RestoreSelectedAsync</code>, track used destination filenames and uniquify: first use keeps the name, subsequent collisions use <code>name (1).ext</code>, <code>name (2).ext</code>, etc.</p>
+
+      <h3>4. Report email Save with empty To/Host</h3>
+      <p><strong>Issue:</strong> The service and CLI allowed saving report email config with empty To and SMTP host.</p>
+      <p><strong>Fix:</strong> In the local GUI, <code>SaveReportEmailConfigAsync</code> now requires non-empty Email To and SMTP server; if either is empty, save is skipped.</p>
+
+      <h2>Notes (no code change or optional later)</h2>
+      <ul>
+        <li><strong>SMTP credentials:</strong> Service test, CLI test, and actual report delivery pass SMTP user/password when configured, via <code>curl.exe</code> (smtp:// URL with optional user:password).</li>
+        <li><strong>Report email config in registry:</strong> Passwords are stored in <code>HKLM\SOFTWARE\bsafe\Config</code> as plain text. For higher security consider DPAPI or a credential store.</li>
+        <li><strong>Recover list/browse timeouts:</strong> <code>list</code> and <code>browse</code> use the generic <code>run_cli</code> timeout (6.5 hours). For very large repos a longer timeout might be needed.</li>
+      </ul>
+
+      <h2>Communication-layer review</h2>
+      <p>Audit of IPC, Agent–Manager (WebSocket + HTTP), and Agent–License server paths.</p>
+
+      <h3>Fixes applied</h3>
+      <ol>
+        <li><strong>IPC client: unbounded response read</strong> – Cap response at 2MB (<code>MaxResponseBytes</code>). (<code>LocalIpcClient.cs</code>)</li>
+        <li><strong>IPC client: response verb not validated</strong> – Require <code>response.Verb</code> to be <code>"response"</code> (case-insensitive). (<code>LocalIpcClient.cs</code>)</li>
+        <li><strong>Manager: WebSocket heartbeat machine not validated</strong> – In <code>ws_process_heartbeat</code>, call <code>valid_name_field(machine, 128)</code>; if false, log and return. (<code>bsafe_manager/src/main.cpp</code>)</li>
+      </ol>
+
+      <h3>Files touched in this review</h3>
+      <ul>
+        <li><code>bsafe_service/src/service_main.cpp</code> – report_email_test escaping and exit code</li>
+        <li><code>BSAFE/src/bsafe_report.cpp</code> – EmailReportAsync escaping</li>
+        <li><code>BSAFE/src/cmd_report.cpp</code> – cmd_report_email_test; single-quote escaping</li>
+        <li><code>bsafe_ui/MainWindow.xaml.cs</code> – restore uniquify, report Save validation</li>
+        <li><code>bsafe_manager/src/main.cpp</code> – Report email section, WebSocket heartbeat validation</li>
+        <li><code>bsafe_ui/LocalIpcClient.cs</code> – max response size 2MB; require response verb</li>
+      </ul>
+
+      <h2>Related docs</h2>
+      <ul>
+        <li><a href="../protocol/IPC_LOCAL_PROTOCOL.html">IPC Local Protocol</a> – Reports (email/SMTP) section updated</li>
+        <li><a href="../protocol/PROTOCOL_MESSAGING.html">Protocol Messaging</a> – authority, wire formats</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

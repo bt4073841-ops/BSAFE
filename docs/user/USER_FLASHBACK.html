@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE Flashback</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / BSAFE Flashback</div>
+      <h1>BSAFE Flashback</h1>
+      <p class="lead"><strong>BSAFE Flashback</strong> is an optional Explorer add-on. Right-click a local <em>file</em> to list previous versions from your BSAFE backups and restore one in place or Save as. Folder recover is not in this release (use Agent Recover).</p>
+
+      <div class="callout callout-important">
+        <div class="callout-title">Requirements</div>
+        <p>Flashback talks only to the local BSAFE Agent service (same pipe as the Agent UI). It does not open the repo itself. Snapshot list and file restore require a running Agent with destinations that contain backups of that volume.</p>
+      </div>
+
+      <h2>What you see</h2>
+      <p>The Flashback window shows:</p>
+      <ul>
+        <li><strong>Path</strong> (the live file you clicked, after the service canonicalizes it)</li>
+        <li><strong>Status</strong> (allowed, denied, loading versions, restore progress)</li>
+        <li><strong>NTFS path</strong> (how that object is named inside a BSAFE backup)</li>
+        <li><strong>Access</strong> (write permission on the live path)</li>
+        <li><strong>Previous versions</strong> (snapshots from agent destinations that contain the file)</li>
+      </ul>
+      <p>A successful permission check means you can write the live file (or create it again in the parent folder). Restore only runs after you pick a version. Folders are permission-checked only; list/restore stay disabled.</p>
+
+      <h2>What you need</h2>
+      <ul>
+        <li>BSAFE Agent installed, with <strong>BSAFEService</strong> running.</li>
+        <li><code>bsafe_flashback.msi</code> installed on the same machine (elevated, per-machine).</li>
+        <li>A local <strong>file</strong> path (drive letter or <code>\\?\</code> local form). Network UNC paths are not supported.</li>
+        <li>Modify rights on the live file, or create rights in the parent if the file was deleted. Read-only access is not enough.</li>
+      </ul>
+
+      <h2>Install</h2>
+      <ol>
+        <li>Install or upgrade the BSAFE Agent first so the service understands self-service recover. The Flashback MSI will refuse to install without Agent.</li>
+        <li>Run <code>bsafe_flashback.msi</code> as administrator.</li>
+        <li>Confirm Start menu: <strong>BSAFE → BSAFE Flashback</strong>.</li>
+      </ol>
+      <p>Silent install:</p>
+      <pre><code>msiexec /i bsafe_flashback.msi /qn</code></pre>
+      <p>Install folder: <code>C:\Program Files\BSAFE Flashback\</code>.</p>
+      <p>Uninstall from Apps &amp; features, or:</p>
+      <pre><code>msiexec /x bsafe_flashback.msi /qn</code></pre>
+      <p>Uninstall removes the Explorer menu and the registry marker that turns self-service recover on.</p>
+
+      <h2>Use it</h2>
+      <ol>
+        <li>In File Explorer, right-click a local <strong>file</strong>.</li>
+        <li>Choose <strong>BSAFE Flashback</strong>.</li>
+        <li>Wait for previous versions to load. Use <strong>Refresh</strong> if a backup was still running.</li>
+        <li><strong>Restore</strong> overwrites the live file (confirm). <strong>Save as…</strong> writes a copy elsewhere.</li>
+      </ol>
+      <p>You can also pass a path on the command line:</p>
+      <pre><code>&quot;C:\Program Files\BSAFE Flashback\bsafe_flashback.exe&quot; &quot;D:\path\to\file.docx&quot;</code></pre>
+      <p>Opening Flashback from the Start menu with no path only shows that no path was provided. The Explorer verb is the normal way to use it.</p>
+
+      <h2>How it decides</h2>
+      <ol>
+        <li>Flashback runs as you (no UAC for normal use) and talks to the Agent over the local BSAFE pipe.</li>
+        <li>The service only accepts self-service recover verbs from <code>bsafe_flashback.exe</code> under Program Files, unless you are already an administrator.</li>
+        <li>The service impersonates you, then checks write (or create-in-parent) on the live path.</li>
+        <li>It lists destinations and snapshots (same machinery as Agent Recover), filters by volume and path presence, then extracts via a bounded job.</li>
+      </ol>
+      <p>Installing Flashback sets <code>HKLM\Software\bsafe\Flashback\Installed=1</code>. That turns self-service recover on for the Agent. An admin can force it off with <code>HKLM\SOFTWARE\bsafe\Config\SelfServiceRecoverForceOff=1</code>.</p>
+
+      <h2>Flashback vs other recover tools</h2>
+      <table>
+        <thead><tr><th>Tool</th><th>What it is for</th></tr></thead>
+        <tbody>
+          <tr><td><strong>BSAFE Flashback</strong></td><td>Explorer right-click: list previous file versions and restore / Save as. Folders not yet.</td></tr>
+          <tr><td><strong>Agent Recover</strong></td><td>Full recover on this machine: browse files, image restore, bare metal. See the <a href="USER_CONFIGURATOR_REFERENCE.html">Agent UI map</a>.</td></tr>
+          <tr><td><strong>Manager recover</strong></td><td>Operator recover on a joined agent. See <a href="USER_MANAGER_RECOVER_REMOTE.html">Manager recover</a>.</td></tr>
+          <tr><td><strong>LiveGuard</strong></td><td>Separate Explorer add-on: short-lived local copies of open/dirty files. See <a href="USER_LIVEGUARD.html">USER_LIVEGUARD.html</a>.</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Troubleshooting</h2>
+      <table>
+        <thead><tr><th>Message or symptom</th><th>What to try</th></tr></thead>
+        <tbody>
+          <tr><td>Could not reach the BSAFE agent service</td><td>Start <code>BSAFEService</code>. Install or upgrade the Agent. Wait a few seconds and click <strong>Refresh</strong>.</td></tr>
+          <tr><td>self-service recover is disabled</td><td>Install Flashback, or ask an admin to set <code>SelfServiceRecoverEnabled=1</code>. If force-off is set, only an admin can clear <code>SelfServiceRecoverForceOff</code>.</td></tr>
+          <tr><td>access denied / write access denied</td><td>You need modify rights on the file, or create rights on the parent folder.</td></tr>
+          <tr><td>No backed-up versions</td><td>Confirm a plan covers this volume and the file existed in a completed backup.</td></tr>
+          <tr><td>Backup is in progress / error.repo.busy</td><td>Wait for the backup to finish, then Refresh.</td></tr>
+          <tr><td>Folder recover is not supported</td><td>Use a file, or Agent Recover for folders.</td></tr>
+          <tr><td>interactive logon required</td><td>Use a normal signed-in desktop session, not a non-interactive service account.</td></tr>
+          <tr><td>path is invalid / UNC</td><td>Use a local path. Mapped drives that are still UNC underneath are rejected.</td></tr>
+          <tr><td>Menu missing after install</td><td>Restart Explorer or sign out. Confirm the MSI finished. The verb is <code>HKLM\Software\Classes\*\shell\BsafeFlashback</code> (and the same under <code>Directory\shell</code>).</td></tr>
+          <tr><td>too many recover probes</td><td>Wait a few seconds. The service rate-limits probe/list/get calls per user.</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Related</h2>
+      <ul>
+        <li>Developer architecture: <a href="../developer/bsafe/FLASHBACK.html">FLASHBACK.html</a></li>
+        <li>Installer notes: <a href="../developer/ops/INSTALLER_NOTES.html">INSTALLER_NOTES.html</a></li>
+        <li>Self-service plan: <a href="../developer/SHELL_SELF_SERVICE_RECOVER_PLAN.md">SHELL_SELF_SERVICE_RECOVER_PLAN.md</a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 .</footer>
+</body>
+</html>

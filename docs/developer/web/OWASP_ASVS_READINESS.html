@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BSAFE OWASP ASVS Readiness</title>
+  <link rel="stylesheet" href="../../style.css">
+  <style>
+    :root {
+      --bg: #1a1b26;
+      --surface: #24283b;
+      --text: #c0caf5;
+      --muted: #9aa5ce;
+      --heading: #7aa2f7;
+      --accent: #bb9af7;
+      --border: #3b4261;
+      --code: #1e2030;
+      --pass: #9ece6a;
+      --partial: #e0af68;
+      --fail: #f7768e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: transparent;
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      line-height: 1.65;
+    }
+    .wrap {
+      max-width: 68rem;
+      margin: 0 auto;
+      min-height: 100vh;
+      background: var(--surface);
+      padding: 2rem 2.25rem 3rem;
+    }
+    h1 {
+      margin-top: 0;
+      color: var(--accent);
+      border-bottom: 2px solid var(--accent);
+      padding-bottom: .35rem;
+    }
+    h2 {
+      color: var(--heading);
+      margin-top: 2rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: .2rem;
+    }
+    h3 { color: var(--accent); margin-top: 1.2rem; }
+    p, li { color: var(--text); }
+    .muted { color: var(--muted); }
+    .note {
+      background: #1f2335;
+      border-left: 3px solid var(--partial);
+      padding: .6rem .8rem;
+      border-radius: 0 4px 4px 0;
+      margin: .7rem 0;
+    }
+    code {
+      background: var(--code);
+      border-radius: 4px;
+      padding: .1rem .35rem;
+      font-family: Consolas, monospace;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: .8rem 0;
+      font-size: .95rem;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: .45rem .55rem;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      color: var(--heading);
+      background: #1f2335;
+    }
+    .status {
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .pass { color: var(--pass); }
+    .partial { color: var(--partial); }
+    .fail { color: var(--fail); }
+  </style>
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">Web docs</a> &nbsp; <a href="../../README.html">Docs index</a></nav>
+  </header>
+<div class="wrap">
+  <h1>OWASP ASVS Readiness Report</h1>
+  <p class="muted">Project: BSAFE platform (<code>bsafe.exe</code>, <code>bsafe_manager.exe</code>, <code>licensing-php</code>)</p>
+  <p class="muted">Purpose: practical readiness assessment for OWASP ASVS-oriented testing and external security review.</p>
+
+  <h2>1. Scope and Method</h2>
+  <ul>
+    <li>Method used here is implementation review and hardening evidence review.</li>
+    <li>This is a readiness scorecard, not a formal certification artifact.</li>
+    <li>Ratings are relative to ASVS v4 style control areas: Authentication, Access Control, Validation, API, Cryptography, Configuration, Logging, and Data Protection.</li>
+  </ul>
+  <p class="note">A true "pass" for OWASP testing requires test evidence from SAST, DAST, dependency scanning, manual penetration testing, and environment configuration validation.</p>
+
+  <h2>2. Executive Summary</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Component</th>
+        <th>Readiness</th>
+        <th>Overall</th>
+        <th>Main Gap</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>bsafe.exe</code></td>
+        <td>Strong implementation hardening</td>
+        <td class="status partial">PARTIAL</td>
+        <td>Need formal abuse/fuzz tests and release security pipeline evidence</td>
+      </tr>
+      <tr>
+        <td><code>bsafe_manager</code></td>
+        <td>Good API and input hardening</td>
+        <td class="status partial">PARTIAL</td>
+        <td>Need stronger deployment controls and dedicated web security test evidence</td>
+      </tr>
+      <tr>
+        <td><code>licensing-php</code></td>
+        <td>Most mature web hardening track</td>
+        <td class="status partial">PARTIAL to NEAR PASS</td>
+        <td>Need formal ASVS mapping, automated security tests, and pen test results</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>3. ASVS Area Scorecard by Component</h2>
+
+  <h3>3.1 bsafe.exe</h3>
+  <table>
+    <thead>
+      <tr><th>ASVS Area</th><th>Status</th><th>Notes</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>V1 Architecture / Threat Model</td><td class="status partial">PARTIAL</td><td>Security behavior is clear, formal threat model artifact not yet documented.</td></tr>
+      <tr><td>V2 Authentication</td><td class="status pass">PASS</td><td>Machine-level license token validation and command gating implemented.</td></tr>
+      <tr><td>V3 Session Management</td><td class="status partial">N/A/PARTIAL</td><td>CLI binary, no web session model. Token cache lifecycle exists.</td></tr>
+      <tr><td>V4 Access Control</td><td class="status pass">PASS</td><td>Policy checks before protected commands, recovery mode allowlist.</td></tr>
+      <tr><td>V5 Validation and Encoding</td><td class="status pass">PASS</td><td>JSON escaping and stricter argument parsing added.</td></tr>
+      <tr><td>V6 Stored Cryptography</td><td class="status partial">PARTIAL</td><td>Strong token crypto, but broader key rotation documentation can improve.</td></tr>
+      <tr><td>V7 Error Handling / Logging</td><td class="status partial">PARTIAL</td><td>Good runtime errors, but formal security event taxonomy can improve.</td></tr>
+      <tr><td>V8 Data Protection</td><td class="status pass">PASS</td><td>Registry cache in HKLM and encryption features in backup path.</td></tr>
+      <tr><td>V9 Communications</td><td class="status pass">PASS</td><td>TLS verify by default; insecure bypass is explicit and warned.</td></tr>
+      <tr><td>V10 Malicious Controls</td><td class="status partial">PARTIAL</td><td>Good controls, needs fuzz/chaos test evidence.</td></tr>
+      <tr><td>V14 Configuration</td><td class="status partial">PARTIAL</td><td>Strong defaults, but policy baseline artifact can improve.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>3.2 bsafe_manager</h3>
+  <table>
+    <thead>
+      <tr><th>ASVS Area</th><th>Status</th><th>Notes</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>V1 Architecture / Threat Model</td><td class="status partial">PARTIAL</td><td>Hardening exists, formal threat model doc still needed.</td></tr>
+      <tr><td>V2 Authentication</td><td class="status pass">PASS</td><td>User auth and API key auth separation implemented.</td></tr>
+      <tr><td>V3 Session Management</td><td class="status partial">PARTIAL</td><td>Session handling exists, needs stricter cookie and timeout test evidence.</td></tr>
+      <tr><td>V4 Access Control</td><td class="status pass">PASS</td><td>Admin role checks for sensitive operations.</td></tr>
+      <tr><td>V5 Validation and Encoding</td><td class="status pass">PASS</td><td>Control-char and markup-aware validation added.</td></tr>
+      <tr><td>V7 Error Handling / Logging</td><td class="status pass">PASS</td><td>Runtime log persistence and useful action logs in place.</td></tr>
+      <tr><td>V8 Data Protection</td><td class="status partial">PARTIAL</td><td>Operational data persisted, encryption at rest requirements not fully formalized.</td></tr>
+      <tr><td>V9 Communications</td><td class="status pass">PASS</td><td>HTTPS support and cert model present.</td></tr>
+      <tr><td>V10 Malicious Controls</td><td class="status partial">PARTIAL</td><td>Allowlists and checks exist, needs dedicated offensive test suite.</td></tr>
+      <tr><td>V14 Configuration</td><td class="status partial">PARTIAL</td><td>Config is practical, needs formal hardening baseline checklist.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>3.3 Licensing Server</h3>
+  <table>
+    <thead>
+      <tr><th>ASVS Area</th><th>Status</th><th>Notes</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>V1 Architecture / Threat Model</td><td class="status partial">PARTIAL</td><td>Good control set, formal threat model and abuse stories still needed.</td></tr>
+      <tr><td>V2 Authentication</td><td class="status pass">PASS</td><td>MFA option, reset flow, OAuth state checks, auth controls.</td></tr>
+      <tr><td>V3 Session Management</td><td class="status partial">PARTIAL</td><td>HttpOnly <code>bsafe_auth</code> cookie (JWT) for browsers; <code>Authorization: Bearer</code> where supported. Formal revocation and session policy docs can improve.</td></tr>
+      <tr><td>V4 Access Control</td><td class="status pass">PASS</td><td>Admin-gated APIs and ownership checks (including revoke) implemented.</td></tr>
+      <tr><td>V5 Validation and Encoding</td><td class="status pass">PASS</td><td>Validation, escaping, and CSP nonce model significantly improved.</td></tr>
+      <tr><td>V6 Stored Cryptography</td><td class="status pass">PASS</td><td>Sensitive settings encrypted at rest; RS256 entitlement signing.</td></tr>
+      <tr><td>V7 Error Handling / Logging</td><td class="status pass">PASS</td><td>Structured logs, request IDs, global error handler, audit streams.</td></tr>
+      <tr><td>V8 Data Protection</td><td class="status partial">PARTIAL</td><td>Strong controls exist, but backup retention and encryption key lifecycle policy should be formalized.</td></tr>
+      <tr><td>V9 Communications</td><td class="status pass">PASS</td><td>TLS, HSTS, strict headers, proxy trust configurability.</td></tr>
+      <tr><td>V10 Malicious Controls</td><td class="status pass">PASS</td><td>DB-backed rate limiting, CSRF origin checks, idempotent payment handling.</td></tr>
+      <tr><td>V14 Configuration</td><td class="status pass">PASS</td><td>Proxy trust, CORS, secret, and deployment control settings improved.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>4. What Would Still Fail a Strict External OWASP Test Today</h2>
+  <ul>
+    <li>No complete ASVS control-to-evidence traceability pack yet.</li>
+    <li>No automated DAST report and no independent penetration report attached.</li>
+    <li>No formal secure SDLC gate evidence in CI (SAST, dependency audit thresholds, release block criteria).</li>
+    <li>Limited explicit abuse test artifacts for business logic scenarios.</li>
+    <li>Environment hardening can still fail if proxy/CORS/TLS are misconfigured by operator.</li>
+  </ul>
+
+  <h2>5. Priority Remediation Plan (to reach "test-ready")</h2>
+  <table>
+    <thead>
+      <tr><th>Priority</th><th>Action</th><th>Owner</th><th>Output Artifact</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>P0</td><td>Create ASVS mapping spreadsheet for all three components.</td><td>Security + Engineering</td><td>Control matrix with evidence links</td></tr>
+      <tr><td>P0</td><td>Run SAST, dependency audit, secret scan in CI with fail thresholds.</td><td>Engineering</td><td>CI logs and policy file</td></tr>
+      <tr><td>P0</td><td>Run DAST against licensing site and manager in staging.</td><td>Security</td><td>DAST report and issue closure list</td></tr>
+      <tr><td>P1</td><td>Perform manual abuse tests (auth brute force, payment replay, command queue abuse).</td><td>Security QA</td><td>Test protocol and signed results</td></tr>
+      <tr><td>P1</td><td>Document deployment hardening baseline (proxy trust, TLS, CORS, backup retention).</td><td>Ops</td><td>Production baseline runbook</td></tr>
+      <tr><td>P2</td><td>Add regression tests for CSP nonce and CSRF origin middleware behavior.</td><td>Engineering</td><td>Automated test cases</td></tr>
+    </tbody>
+  </table>
+
+  <h2>6. Expected Outcome if Plan Is Completed</h2>
+  <ul>
+    <li><code>licensing-php</code>: likely to pass most ASVS L2 web/API controls.</li>
+    <li><code>bsafe_manager</code>: likely pass with some compensating controls and deployment evidence.</li>
+    <li><code>bsafe.exe</code>: strong CLI-side security posture with evidence-backed readiness.</li>
+  </ul>
+
+  <h2>7. Related Hardening Docs</h2>
+  <ul>
+    <li><code>HARDENING_BSAFE_EXE.html</code></li>
+    <li><code>HARDENING_BSAFE_MANAGER.html</code></li>
+    <li><code>HARDENING_LICENSING_SERVER.html</code></li>
+  </ul>
+</div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

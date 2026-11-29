@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local IPC Protocol</title>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../../README.html">Docs index</a> / Protocol</div>
+      <h1>Local IPC Protocol (Service &lt;-&gt; Local GUI)</h1>
+      <p>For the full messaging picture (IPC, Agent–Manager, Agent–License server, and who is the authority for license state), see <a href="PROTOCOL_MESSAGING.html">Messaging Protocol</a>.</p>
+
+      <h2>Transport</h2>
+      <ul>
+        <li>Named pipe: <code>\\.\pipe\BSAFE.LocalControl</code></li>
+        <li>Byte-mode framing. Requests and responses are terminated by a double newline (<code>\n\n</code>).</li>
+        <li>Each client connection handles one request-response pair, then the pipe is disconnected.</li>
+      </ul>
+
+      <h2>Envelope format</h2>
+      <h3>Request</h3>
+      <pre>verb=&lt;verb_name&gt;
+key1=value1
+key2=value2
+
+</pre>
+      <p>The <code>verb</code> field is required. All other fields are verb-specific. An optional <code>requestId</code> field enables correlation tracking.</p>
+
+      <h3>Response</h3>
+      <pre>verb=response
+ok=1
+message=service running
+output=...
+exitCode=0
+errorCode=ok
+
+</pre>
+      <p>All responses include <code>ok</code> (1 or 0), <code>message</code>, <code>output</code>, <code>exitCode</code>, and <code>errorCode</code>. Additional verb-specific fields may be present. For <code>list_destinations</code>, <code>plan_list</code>, and <code>repo_status</code>, the service may also return a <code>data</code> field containing JSON (array of destinations/plans, or object of status keys) for structured parsing.</p>
+
+      <h2>Trust gate</h2>
+      <p>High-risk verbs (anything other than <code>status</code>) require a trusted local client process when <code>LocalIpcTrustMode</code> is <code>enforced</code> (default). The service checks:</p>
+      <ol>
+        <li><strong>Process identity:</strong> resolves the client PID via <code>GetNamedPipeClientProcessId</code> and queries the process image path.</li>
+        <li><strong>Executable allowlist:</strong> the binary filename must be <code>bsafe_ui.exe</code> (the BSAFE Agent GUI), <code>bsafe.exe</code> (the CLI), or <code>bsafe_service.exe</code> (case-insensitive).</li>
+        <li><strong>Install path:</strong> the binary must reside under a <code>Program Files</code> directory.</li>
+        <li><strong>Caller token (enforced mode only):</strong> after the path check, the service impersonates the client and requires the caller to hold a <code>SYSTEM</code> token or be a member of the local <code>Administrators</code> group with that membership currently enabled (i.e. an elevated session). This blocks an unprivileged user from connecting from a path-allowlisted binary they planted.</li>
+      </ol>
+      <p>Rejection returns <code>errorCode=error.auth.untrusted_client</code> and is recorded in the service audit log (<code>service_audit.log</code>) with the verb name and the specific reason (PID not resolvable, path not allowlisted, path not under Program Files, or token check failed).</p>
+
+      <h3>Trust mode configuration</h3>
+      <table>
+        <thead><tr><th>Mode</th><th>Behavior</th></tr></thead>
+        <tbody>
+          <tr><td><code>enforced</code> (default)</td><td>Full check: PID + executable allowlist + path under Program Files + caller token must be SYSTEM or elevated Administrators. Rejects on any failure.</td></tr>
+          <tr><td><code>path-only</code></td><td>Skips the caller-token check. PID, executable allowlist, and Program Files path are still required. Logs a one-time WARNING on first use so operators can see they are running with a weaker policy than default.</td></tr>
+          <tr><td><code>permissive</code></td><td>Same checks as enforced, but PID-resolution and image-path failures are treated as soft passes (logged, not rejected). Caller-token failure still rejects. Logs a one-time WARNING. For development only.</td></tr>
+          <tr><td><code>off</code></td><td>No trust checks. Not recommended outside a controlled lab.</td></tr>
+        </tbody>
+      </table>
+      <p>Set via registry <code>HKLM\SOFTWARE\bsafe\Config\LocalIpcTrustMode</code> (<code>REG_SZ</code>) or environment variable <code>BSAFE_LOCAL_IPC_TRUST_MODE</code>. Unknown values are coerced to <code>enforced</code>.</p>
+
+      <h3>Request limits and timeouts</h3>
+      <ul>
+        <li><strong>Maximum request size:</strong> 1&nbsp;MiB. Anything larger is rejected with <code>error.request.too_large</code> (<code>exitCode=413</code>).</li>
+        <li><strong>Read timeout:</strong> the server waits up to 5&nbsp;seconds for the client to send a complete request (terminated by an empty line, i.e. <code>\n\n</code>). Falling short returns <code>error.request.timeout</code> (<code>exitCode=408</code>) and is logged in <code>service_audit.log</code>.</li>
+        <li><strong>Transport failures:</strong> if the pipe breaks mid-request (e.g. client died), the server best-effort responds with <code>error.request.transport</code> (<code>exitCode=499</code>) before disconnecting.</li>
+      </ul>
+
+      <h2>Complete verb reference</h2>
+
+      <h3>Service status and monitoring</h3>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>status</code></td><td>No</td><td>(none)</td><td>Returns service state, last operation output, and update status.</td></tr>
+          <tr><td><code>activity_status</code></td><td>Yes</td><td>(none)</td><td>Returns live progress of the currently running operation: phase, progress percent, bytes processed/total, speed (avg/window B/s), ETA, elapsed time, last error.</td></tr>
+          <tr><td><code>manager_status</code></td><td>Yes</td><td>(none)</td><td>Manager connectivity snapshot. Response fields: <code>hasManager</code> ("1" when URL and API key are both set), <code>managerUrl</code>, <code>managerOnline</code> ("1" when a heartbeat succeeded within the last two minutes), <code>managerLastError</code> (best-effort last heartbeat or WebSocket failure text; empty when online or not yet attempted).</td></tr>
+          <tr><td><code>scheduler_status</code></td><td>Yes</td><td>(none)</td><td>Returns all known scheduled plans with next run time, last run result, exit code, and last error.</td></tr>
+          <tr><td><code>browse_repo</code></td><td>Yes</td><td><code>repo</code></td><td>Directory listing of a repo path (up to 500 entries). Returns [D]/[F] prefixed lines.</td></tr>
+          <tr><td><code>shutdown_service</code></td><td>Yes</td><td>(none)</td><td>Signals graceful service shutdown.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Generic CLI execution</h3>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>run_cli</code></td><td>Yes</td><td><code>args</code>, optional <code>planName</code></td><td>Spawns <code>bsafe.exe</code> with the given argument string. Subject to the command allowlist (see below). For long-running operations (backup, restore, verify, gc, repack), automatically appends <code>--telemetry</code> and streams progress to <code>activity_status</code> and the management server.</td></tr>
+        </tbody>
+      </table>
+
+      <h4><code>run_cli</code> command allowlist</h4>
+      <p>Only the following CLI commands are allowed through <code>run_cli</code>. Any other command returns <code>error.policy.blocked</code>.</p>
+<pre>backup, restore, export-wim, list, status, diag,
+plan-add, plan-update, plan-delete, plan-list, plan-run,
+license-status, license-refresh, license-clear-cache, license-activate,
+get-details, put-details, store-bitlocker,
+set-server, unset-server, gc, repack, verify, get, browse,
+report-email-get, report-email-set, report-email-clear, report-email-test,
+recovery-kit</pre>
+      <p>The command <code>recovery-kit</code> is allowed only in a constrained form: subcommands <code>export</code> or <code>escrow-create</code> with exactly one <code>--repo</code> and one <code>--out</code>, optional single <code>--recovery-label</code> for export, and <code>--recovery-password-generate</code> required for <code>escrow-create</code> from this path. Passphrases must not appear on the <code>run_cli</code> argument string. Validation lives in <code>is_recovery_kit_cli_allowed()</code> in <code>bsafe_service\src\service_main.cpp</code> (separate from the main <code>kAllow</code> set).</p>
+      <p>To add other commands, edit <code>is_cli_allowed()</code> in <code>bsafe_service\src\service_main.cpp</code>.</p>
+
+      <h3>Licensing</h3>
+      <p>Licensing can be done from the Agent UI (Manage tab), Manager UI, or CLI without requiring the machine to be joined to a Manager. The Agent UI sends <code>server</code> (license server URL, e.g. ) and <code>licenseKey</code>; <code>repo</code> is optional.</p>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>license_activate</code></td><td>Yes</td><td><code>repo</code>, <code>server</code>, <code>licenseKey</code>, <code>dontVerify</code></td><td>Calls <code>bsafe.exe license-activate</code>.</td></tr>
+          <tr><td><code>license_refresh</code></td><td>Yes</td><td><code>repo</code>, <code>server</code>, <code>dontVerify</code></td><td>Calls <code>bsafe.exe license-refresh</code>.</td></tr>
+          <tr><td><code>license_status</code></td><td>Yes</td><td><code>repo</code></td><td>Calls <code>bsafe.exe license-status</code>.</td></tr>
+          <tr><td><code>license_clear</code></td><td>Yes</td><td>(none)</td><td>Calls <code>bsafe.exe license-clear-cache</code>.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Server configuration</h3>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>set_server</code></td><td>Yes</td><td><code>url</code>, <code>apiKey</code>, <code>dontVerify</code></td><td>Configures Manager URL and Connection Key in HKLM via <code>BsafeCore::SetServer</code> (in-process; does not spawn <code>bsafe.exe set-server</code>). Does not accept <code>pairingSecret</code> or per-repo scope; use CLI <code>set-server --pairing-secret</code> for pairing-required enrollment.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Destinations</h3>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>add_destination</code></td><td>Yes</td><td><code>name</code>, <code>repo</code></td><td>Calls <code>bsafe.exe add-destination</code>.</td></tr>
+          <tr><td><code>list_destinations</code></td><td>Yes</td><td>(none)</td><td>Uses Core to list destinations. Response may include <code>data</code> (JSON array of {name, path}).</td></tr>
+          <tr><td><code>delete_destination</code></td><td>Yes</td><td><code>name</code></td><td>Deletes a named destination via Core.</td></tr>
+          <tr><td><code>set_destination_credentials</code></td><td>Yes</td><td><code>name</code>, <code>user</code>, <code>password</code></td><td>Stores UNC credentials for a destination in Credential Manager via Core.</td></tr>
+          <tr><td><code>get_destination_credentials_user</code></td><td>Yes</td><td><code>name</code></td><td>Returns stored username for a destination. Response field: <code>user</code> (if present). Password is never returned.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Backup paths and credentials</h3>
+      <p>These verbs manage the default backup repo path and its UNC credentials independently of named destinations.</p>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>get_backup_path</code></td><td>Yes</td><td>(none)</td><td>Returns the configured default backup path. Response field: <code>path</code> (if set); <code>message</code> is "no path stored" when unset.</td></tr>
+          <tr><td><code>set_backup_path</code></td><td>Yes</td><td><code>repo</code></td><td>Persists the default backup path via Core.</td></tr>
+          <tr><td><code>set_backup_credentials</code></td><td>Yes</td><td><code>user</code>, <code>password</code></td><td>Saves UNC credentials for the current backup path via Core.</td></tr>
+          <tr><td><code>get_backup_credentials_user</code></td><td>Yes</td><td>(none)</td><td>Returns stored username for the backup path. Response field: <code>user</code> (if present). Password is never returned.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Repo encryption</h3>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>set_repo_encrypt_password</code></td><td>Yes</td><td><code>repo</code>, <code>password</code></td><td>Stores repo encryption password in Credential Manager via Core. Password must be non-empty.</td></tr>
+          <tr><td><code>has_repo_encrypt_password</code></td><td>Yes</td><td><code>repo</code></td><td>Checks whether a stored encryption password exists. Response field: <code>has</code> ("1" or "0").</td></tr>
+          <tr><td><code>repo_has_encryption_marker</code></td><td>Yes</td><td><code>repo</code> (optional; defaults to configured backup path)</td><td>True when the repo has encryption-at-rest metadata (<code>manifests/repo.encrypted</code>). Response field: <code>encrypted</code> ("1" or "0").</td></tr>
+          <tr><td><code>delete_repo_encrypt_password</code></td><td>Yes</td><td><code>repo</code></td><td>Removes stored repo encryption password from Credential Manager.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Backup plans</h3>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>plan_add</code></td><td>Yes</td><td><code>repo</code>, <code>name</code>, <code>type</code>, <code>keepDays</code>, <code>volume</code>, <code>scheduleMode</code>, <code>scheduleTimeUtc</code></td><td>Calls <code>bsafe.exe plan-add</code>. Also registers the repo for scheduler polling.</td></tr>
+          <tr><td><code>plan_update</code></td><td>Yes</td><td><code>repo</code>, <code>name</code>, and optional: <code>type</code>, <code>volume</code>, <code>keepDays</code>, <code>scheduleMode</code>, <code>scheduleTimeUtc</code></td><td>Calls <code>bsafe.exe plan-update</code> with only the fields provided.</td></tr>
+          <tr><td><code>plan_delete</code></td><td>Yes</td><td><code>repo</code>, <code>name</code></td><td>Calls <code>bsafe.exe plan-delete</code>.</td></tr>
+          <tr><td><code>plan_list</code></td><td>Yes</td><td><code>repo</code></td><td>Uses Core to list plans in the repo. Response may include <code>data</code> (JSON array of plan objects).</td></tr>
+          <tr><td><code>repo_status</code></td><td>Yes</td><td><code>repo</code></td><td>Uses Core in-process (<code>GetRepoStatus</code>): reads manifest count and last run from bsafe.bst. Response field: <code>data</code> (JSON with MANIFEST_COUNT, LAST_OP, LAST_RESULT, LAST_FINISHED, etc.). No CLI spawn.</td></tr>
+          <tr><td><code>plan_run</code></td><td>Yes</td><td><code>repo</code>, <code>name</code></td><td>Calls <code>bsafe.exe plan-run</code>.</td></tr>
+          <tr><td><code>list_snapshots</code></td><td>Yes</td><td><code>repo</code></td><td>Lists snapshots for the repo via Core (<code>ListSnapshots</code>). Result in <code>output</code>: tab-separated lines <code>ENTRY</code> (volume manifest; fields include source volume size and <code>backup_stored</code> bytes in packs) and <code>DISK</code> (disk manifest; last field is combined backup stored bytes).</td></tr>
+          <tr><td><code>list_disk_volumes</code></td><td>Yes</td><td><code>repo</code>, <code>bdm</code> (optional)</td><td>If <code>bdm</code> is set: lists volumes from that disk manifest under the repo via <code>ListDiskVolumes</code> (tab-separated <code>VOL</code> lines in <code>output</code>: source size and <code>backup_stored</code> per volume <code>.bsm</code>). The <code>bdm</code> argument must be a plain filename ending in <code>.bdm</code> (path components are ignored). If <code>bdm</code> is omitted: enumerates the agent machine&apos;s fixed/removable/network drives and physical disks (<code>ListLocalMountedVolumesJson</code>); JSON array in <code>data</code> with <code>value</code> / <code>label</code> for the Manager plan UI.</td></tr>
+        </tbody>
+      </table>
+
+      <h3 id="snapshot-list-lines">Snapshot and disk-volume list lines (text)</h3>
+      <p>Verbs <code>list_snapshots</code> and <code>list_disk_volumes</code> (when <code>bdm</code> is set) return plain text in the <code>output</code> field. Line prefixes are <code>ENTRY</code> (volume manifest), <code>DISK</code> (disk manifest), and <code>VOL</code> (one volume inside a <code>.bdm</code>). Field order, sizes, deduplication semantics, and path-safety rules are documented in <a href="../bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html"><code>REPO_SNAPSHOT_AND_SIZE_REPORTING.html</code></a>.</p>
+
+      <h3>Backup flow control</h3>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>backup_cancel</code></td><td>Yes</td><td>(none)</td><td>Sets the backup cancel flag. A running backup checks the flag and stops cleanly. Message: "Backup will stop soon. Poll activity_status for status."</td></tr>
+          <tr><td><code>backup_pause</code></td><td>Yes</td><td>(none)</td><td>Signals the pause event for a pause-capable backup. Fails with <code>ok=0</code> / "no backup running" if no pause-capable backup is active.</td></tr>
+          <tr><td><code>backup_resume</code></td><td>Yes</td><td>(none)</td><td>Signals the resume event for a paused backup. Fails with <code>ok=0</code> / "no backup running" if no backup is paused.</td></tr>
+          <tr><td><code>cli_cancel</code></td><td>Yes</td><td>(none)</td><td>Sets the generic CLI cancel flag for operations such as restore or verify. Message: "Operation will stop soon. Poll activity_status for status." Exit code 130 is reported when the operation stops.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Reports (email / SMTP)</h3>
+      <p>Report email config is stored machine-wide in <code>HKLM\SOFTWARE\bsafe\Config</code>. When set, backup/restore/verify/gc/repack reports are also sent by email.</p>
+      <ul>
+        <li><strong>Local Agent GUI (Reports tab):</strong> Configure To, From, SMTP host/port/TLS/user/password; use <strong>Save</strong> to persist, then <strong>Test</strong> to send a test email. The status bar shows the service response (e.g. &quot;Report settings saved&quot;, &quot;test email sent&quot;, &quot;test email failed (check SMTP settings)&quot;).</li>
+        <li><strong>Manager GUI:</strong> In the machine panel, the &quot;Report email (notifications)&quot; section lets you Get config, Save (with form fields), Test, and Clear. Commands are queued for the agent; results appear in Command Queue.</li>
+      </ul>
+      <p>Always run <strong>Test</strong> after saving to validate delivery. Email is sent via <strong>curl</strong>: a temp file holds the RFC 822 message and curl is invoked with <code>--url</code>, <code>--mail-from</code>, <code>--mail-rcpt</code>, <code>-T</code>, and <code>--user</code> when SMTP auth is configured. TLS: port 465 uses <code>smtps://</code>; port 587 uses <code>smtp://</code> with <code>--ssl-reqd</code> (STARTTLS). curl is built-in on Windows 10 1803+.</p>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>report_email_get</code></td><td>Yes</td><td>(none)</td><td>Returns report email/SMTP settings including OAuth fields and notification flags. Returns <code>smtpPassword</code> and <code>oauthClientSecret</code> when configured (local GUI only; treat response as sensitive).</td></tr>
+          <tr><td><code>report_email_set</code></td><td>Yes</td><td><code>to</code>, <code>smtpHost</code> (required); optional: <code>from</code>, <code>smtpPort</code>, <code>useTls</code>, <code>smtpUser</code>, <code>smtpPassword</code>, <code>smtpAuth</code> (<code>password</code>|<code>oauth2</code>), OAuth client fields, and <code>notifyOn*</code> flags (backup success/failure, config changes, updates, plan add/delete/update, license expiring)</td><td>Saves report email and SMTP settings to registry. Validate with <code>report_email_test</code> after saving.</td></tr>
+          <tr><td><code>report_email_clear</code></td><td>Yes</td><td>(none)</td><td>Removes report email config from registry.</td></tr>
+          <tr><td><code>report_email_test</code></td><td>Yes</td><td>(none)</td><td>Sends a test email using current registry settings. Response message: &quot;test email sent&quot; or &quot;test email failed (check SMTP settings)&quot;.</td></tr>
+        </tbody>
+      </table>
+      <p>Equivalent CLI commands: <code>report-email-get</code>, <code>report-email-set</code>, <code>report-email-clear</code>, <code>report-email-test</code>. These are allowlisted for <code>run_cli</code>.</p>
+
+      <h3>Scheduler configuration</h3>
+      <p>The scheduler catch-up grace window controls how long after a scheduled minute the service will still start a plan that was missed (e.g. due to a brief UNC/network issue). The value is stored in <code>HKLM\SOFTWARE\bsafe\Config\SchedulerCatchupMinutes</code> (0–30, default 5). The equivalent CLI commands are <code>scheduler-catchup-get</code> and <code>scheduler-catchup-set</code>.</p>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>scheduler_catchup_get</code></td><td>Yes</td><td>(none)</td><td>Returns the current catch-up grace window from the registry. Response fields: <code>minutes</code> (current value), <code>min</code> (0), <code>max</code> (30), <code>default</code> (5).</td></tr>
+          <tr><td><code>scheduler_catchup_set</code></td><td>Yes</td><td><code>minutes</code></td><td>Sets the catch-up grace window (integer string, 0–30). Writes to <code>HKLM\SOFTWARE\bsafe\Config\SchedulerCatchupMinutes</code>. Returns <code>ok=1</code> with message "scheduler catch-up minutes saved" on success.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Update lifecycle</h3>
+      <table>
+        <thead><tr><th>Verb</th><th>Trust required</th><th>Fields</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>update_check</code></td><td>Yes</td><td><code>server</code>, <code>licenseKey</code>, <code>machineId</code>, <code>currentVersion</code>, <code>channel</code>, <code>managed</code></td><td>Posts to <code>/api/updates/check</code> on the management server. Saves pending update state if available.</td></tr>
+          <tr><td><code>update_apply</code></td><td>Yes</td><td><code>server</code>, <code>licenseKey</code>, <code>machineId</code></td><td>Downloads the pending MSI, verifies SHA-256, runs <code>msiexec /qn</code>, performs health check, reports result.</td></tr>
+          <tr><td><code>update_rollback</code></td><td>Yes</td><td>(none)</td><td>Reinstalls the previous MSI package (if available).</td></tr>
+          <tr><td><code>update_status</code></td><td>No</td><td>(none)</td><td>Returns update lifecycle state: pending version, last error, policy mode, schedule.</td></tr>
+          <tr><td><code>update_plan</code></td><td>No</td><td>(none)</td><td>Returns update policy: mode (standalone/managed), schedule, user-trigger allowed.</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Error codes</h2>
+      <p>Every response carries both <code>exitCode</code> (numeric, suitable for non-textual handling) and <code>errorCode</code> (string, namespaced). Clients should branch on <code>errorCode</code>; <code>exitCode</code> roughly mirrors HTTP status semantics for readability.</p>
+      <table>
+        <thead><tr><th>errorCode</th><th>exitCode</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>ok</code></td><td><code>0</code></td><td>Success.</td></tr>
+          <tr><td><code>error.internal</code></td><td><code>2</code></td><td>Generic failure (catch-all when the verb handler returns a non-specific error).</td></tr>
+          <tr><td><code>error.auth.untrusted_client</code></td><td><code>403</code></td><td>Caller process failed the trust gate. Reason text in <code>message</code> and <code>output</code>.</td></tr>
+          <tr><td><code>error.policy.blocked</code></td><td><code>403</code></td><td><code>run_cli</code> command not in allowlist (also used for the constrained <code>recovery-kit</code> form).</td></tr>
+          <tr><td><code>error.request.unknown_verb</code></td><td><code>404</code></td><td>Unrecognized verb.</td></tr>
+          <tr><td><code>error.request.invalid_payload</code></td><td><code>400</code></td><td>Could not parse the request (malformed envelope or missing <code>verb</code>).</td></tr>
+          <tr><td><code>error.request.too_large</code></td><td><code>413</code></td><td>Request body exceeded the 1&nbsp;MiB envelope limit.</td></tr>
+          <tr><td><code>error.request.timeout</code></td><td><code>408</code></td><td>Client connected but did not send a complete request (terminated by <code>\n\n</code>) within 5&nbsp;seconds.</td></tr>
+          <tr><td><code>error.request.transport</code></td><td><code>499</code></td><td>Pipe read failed mid-request (client disconnected or pipe error). Best-effort response; the client may not be listening anymore.</td></tr>
+          <tr><td><code>error.request.exception</code></td><td><code>2</code></td><td>Unhandled C++ exception during request processing.</td></tr>
+          <tr><td><code>error.request.exception_unknown</code></td><td><code>2</code></td><td>Non-<code>std::exception</code> thrown during request processing.</td></tr>
+          <tr><td><code>error.update.*</code></td><td>varies</td><td>Update lifecycle errors (<code>check_failed</code>, <code>protocol_mismatch</code>, <code>download_failed</code>, <code>sha256_mismatch</code>, <code>install_failed</code>, <code>health_failed</code>, <code>no_pending</code>, <code>no_rollback_package</code>, <code>rollback_failed</code>).</td></tr>
+          <tr><td><code>error.repo.not_found</code></td><td><code>2</code></td><td><code>browse_repo</code> path does not exist.</td></tr>
+          <tr><td><code>error.fs.mkdir_failed</code></td><td><code>2</code></td><td>Could not create requested folder (permissions or invalid path).</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Additional local-only verbs</h3>
+      <p>The service also handles these verbs on the named pipe (not listed in <code>ipc_verbs.h</code>, which covers WebSocket query allowlist only): <code>health</code>, <code>metrics</code>, <code>browse_manifest</code>, <code>recover_repo_preview</code>, <code>test_destination</code>, <code>browse_filesystem</code>, <code>create_directory</code>, <code>find_bsafe_bst</code>, <code>run_cli</code>, <code>shutdown_service</code>, <code>update_check</code>, <code>update_apply</code>, <code>update_rollback</code>, <code>recover_self_probe</code>, <code>recover_self_list</code>, <code>recover_self_get</code>, <code>recover_self_job_status</code>, <code>recover_self_job_cancel</code>, <code>liveguard_status</code>, <code>liveguard_list</code>, <code>liveguard_capture</code>, <code>liveguard_purge</code>, <code>liveguard_track</code>, <code>liveguard_untrack</code>. See <code>service_main.cpp</code> <code>handle_request</code> for the authoritative list.</p>
+
+      <h3>Self-service recover (Flashback)</h3>
+      <p>User guide: <a href="../../user/USER_FLASHBACK.html">USER_FLASHBACK.html</a>. Architecture: <a href="../bsafe/FLASHBACK.html">FLASHBACK.html</a> and <a href="../SHELL_SELF_SERVICE_RECOVER_PLAN.md">SHELL_SELF_SERVICE_RECOVER_PLAN.md</a>. The <strong>BSAFE Flashback</strong> MSI installs <code>bsafe_flashback.exe</code> and <code>HKLM\Software\bsafe\Flashback\Installed</code>. Local IPC trust: only <code>bsafe_flashback.exe</code> under Program Files may call self-service verbs without Admin/SYSTEM; exact verb allowlist (not a prefix). Live write AccessCheck remains the authZ gate. Files only for list/get in this release.</p>
+      <table>
+        <thead><tr><th>Verb</th><th>Status</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td><code>recover_self_probe</code></td><td>Shipped</td><td>Impersonate caller; AccessCheck write/create on <code>path</code>; map live path to volume + NTFS path. Fields: <code>allowed</code>, <code>canonicalPath</code>, <code>ntfsPath</code>, <code>volumeRoot</code>, <code>volumeGuid</code>, <code>driveLetter</code>, <code>targetExists</code>, <code>checkedAsCreate</code>.</td></tr>
+          <tr><td><code>recover_self_list</code></td><td>Shipped</td><td>After AccessCheck, list destinations/snapshots that contain the file (JSONL in <code>output</code>). Rejects directories. Busy → <code>error.repo.busy</code>.</td></tr>
+          <tr><td><code>recover_self_get</code></td><td>Shipped</td><td>Fields: <code>path</code>, <code>repo</code>, <code>manifest</code>, optional <code>dest</code>, <code>overwrite</code>. Enqueues job; returns <code>jobId</code>.</td></tr>
+          <tr><td><code>recover_self_job_status</code></td><td>Shipped</td><td>Poll job owned by caller SID.</td></tr>
+          <tr><td><code>recover_self_job_cancel</code></td><td>Shipped</td><td>Cancel own queued job.</td></tr>
+          <tr><td><code>recover_self_browse</code></td><td>Planned</td><td>Directory children at a pinned snapshot.</td></tr>
+        </tbody>
+      </table>
+      <p>Self-service error codes: <code>error.recover.disabled</code>, <code>error.recover.access_denied</code>, <code>error.recover.path_invalid</code>, <code>error.recover.token_failed</code>, <code>error.recover.rate_limited</code>, <code>error.recover.not_in_backup</code>, <code>error.recover.not_a_file</code>, <code>error.recover.quota</code>, <code>error.repo.busy</code>, <code>error.recover.job_not_found</code>, <code>error.recover.copy_failed</code>.</p>
+
+      <h3>LiveGuard (Phase 2)</h3>
+      <p>Architecture: <a href="../LIVEGUARD_PLAN.md">LIVEGUARD_PLAN.md</a>. Rapid local copies under <code>%ProgramData%\BSAFE\LiveGuard\</code> while a file is tracked; autosave watcher + optional NTFS ADS. Not backup-repo CDP. Admin/SYSTEM, or <code>bsafe_liveguard.exe</code> under Program Files with AccessCheck on the live path. Enabled when <code>Software\bsafe\LiveGuard\Installed=1</code> (MSI) or <code>LiveGuardEnabled=1</code>; force off with <code>LiveGuardForceOff=1</code>.</p>
+      <table>
+        <thead><tr><th>Verb</th><th>Fields</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td><code>liveguard_status</code></td><td>(none)</td><td>Policy snapshot: <code>enabled</code>, caps, <code>adsKeepDefault</code>, <code>storeRoot</code>, <code>roots</code>.</td></tr>
+          <tr><td><code>liveguard_list</code></td><td>optional <code>ownerSid</code> (else pipe SID)</td><td>JSONL body of entries; <code>count</code>, <code>bytesUsed</code>.</td></tr>
+          <tr><td><code>liveguard_get_config</code></td><td><code>path</code>, optional <code>ownerSid</code></td><td>Per-file settings + effective interval / versions / ADS.</td></tr>
+          <tr><td><code>liveguard_configure</code></td><td><code>path</code>, <code>tracked</code>, <code>autosave</code>, <code>intervalSec</code>, <code>maxVersions</code>, <code>adsKeep</code> (0=machine, -1=off), optional <code>seed</code>/<code>purge</code></td><td>Enable / tune / disable for a path.</td></tr>
+          <tr><td><code>liveguard_capture</code></td><td><code>path</code>, optional <code>force</code> (default <code>1</code>)</td><td>One rapid copy → <code>vNNN.bsb</code>. Skips: interval / unchanged / size / quota / disabled.</td></tr>
+          <tr><td><code>liveguard_purge</code></td><td><code>path</code></td><td>Delete ProgramData staging entry (ADS may remain).</td></tr>
+          <tr><td><code>liveguard_track</code></td><td><code>path</code></td><td>Shorthand configure tracked+autosave+seed.</td></tr>
+          <tr><td><code>liveguard_untrack</code></td><td><code>path</code>, optional <code>purge</code> (default <code>1</code>)</td><td>Clear tracked flag and optionally purge now.</td></tr>
+        </tbody>
+      </table>
+      <p>LiveGuard error codes: <code>error.liveguard.disabled</code>, <code>error.liveguard.skipped_interval</code>, <code>error.liveguard.skipped_unchanged</code>, <code>error.liveguard.skipped_too_large</code>, <code>error.liveguard.skipped_quota</code>, <code>error.liveguard.skipped_missing</code>, <code>error.liveguard.path_invalid</code>, <code>error.liveguard.copy_failed</code>, <code>error.liveguard.sid_required</code>, <code>error.liveguard.access_denied</code>, <code>error.liveguard.config_failed</code>.</p>
+
+      <h2>Related documentation</h2>
+      <ul>
+        <li><a href="ARCHITECTURE_BASELINE.html">Architecture</a> - component overview, how CLI/service/GUI connect</li>
+        <li><a href="SECURITY_PROFILE.html">Security profile</a> - trust modes and security gaps</li>
+        <li><a href="DATA_DICTIONARY.html">Data dictionary</a> - field names across IPC and HTTP</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

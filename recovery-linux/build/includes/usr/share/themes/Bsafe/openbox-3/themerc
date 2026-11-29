@@ -1,0 +1,112 @@
+!! BSAFE recovery — window chrome matches recovery web UI (root #101224, bar #161930).
+!! Title and border read as one surface with the kiosk page; close stays high-contrast white.
+
+window.handle.width: 0
+window.client.padding.width: 0
+window.client.padding.height: 0
+border.width: 1
+padding.width: 6
+padding.height: 2
+menu.overlap: 2
+
+window.active.border.color: #161930
+window.inactive.border.color: #161930
+window.active.client.color: #101224
+window.inactive.client.color: #101224
+window.active.title.separator.color: #161930
+window.inactive.title.separator.color: #161930
+
+window.label.text.justify: left
+
+window.active.title.bg: flat solid
+window.active.title.bg.color: #101224
+window.inactive.title.bg: flat solid
+window.inactive.title.bg.color: #101224
+
+window.active.label.bg: flat solid
+window.active.label.bg.color: #101224
+window.active.label.text.color: #e8edf5
+
+window.inactive.label.bg: flat solid
+window.inactive.label.bg.color: #101224
+window.inactive.label.text.color: #8b96b8
+
+window.active.label.text.font: shadow=n
+window.inactive.label.text.font: shadow=n
+menu.items.font:
+menu.title.text.font: shadow=n
+
+window.active.button.unpressed.bg: parentrelative
+window.active.button.pressed.bg: parentrelative
+window.active.button.hover.bg: parentrelative
+window.active.button.disabled.bg: parentrelative
+window.active.button.toggled.unpressed.bg: parentrelative
+window.active.button.toggled.pressed.bg: parentrelative
+window.active.button.toggled.hover.bg: parentrelative
+
+window.inactive.button.unpressed.bg: parentrelative
+window.inactive.button.pressed.bg: parentrelative
+window.inactive.button.hover.bg: parentrelative
+window.inactive.button.disabled.bg: parentrelative
+window.inactive.button.toggled.unpressed.bg: parentrelative
+window.inactive.button.toggled.pressed.bg: parentrelative
+window.inactive.button.toggled.hover.bg: parentrelative
+
+!! Default glyphs (iconify / maximize): light grey; close: white for visibility on #101224.
+window.active.button.unpressed.image.color: #c9d4e8
+window.active.button.hover.image.color: #ffffff
+window.active.button.pressed.image.color: #93c5fd
+window.active.button.disabled.image.color: #5c6478
+window.active.button.toggled.unpressed.image.color: #c9d4e8
+window.active.button.toggled.hover.image.color: #ffffff
+window.active.button.toggled.pressed.image.color: #93c5fd
+
+window.active.button.close.unpressed.image.color: #ffffff
+window.active.button.close.hover.image.color: #ffffff
+window.active.button.close.pressed.image.color: #cbd5e1
+window.active.button.close.disabled.image.color: #6b7280
+
+window.inactive.button.unpressed.image.color: #8b96b8
+window.inactive.button.hover.image.color: #e8edf5
+window.inactive.button.pressed.image.color: #93c5fd
+window.inactive.button.disabled.image.color: #5c6478
+window.inactive.button.toggled.unpressed.image.color: #8b96b8
+window.inactive.button.toggled.hover.image.color: #e8edf5
+window.inactive.button.toggled.pressed.image.color: #93c5fd
+
+window.inactive.button.close.unpressed.image.color: #ffffff
+window.inactive.button.close.hover.image.color: #ffffff
+window.inactive.button.close.pressed.image.color: #cbd5e1
+window.inactive.button.close.disabled.image.color: #6b7280
+
+window.active.handle.bg: flat solid
+window.active.handle.bg.color: #101224
+window.inactive.handle.bg: flat solid
+window.inactive.handle.bg.color: #101224
+window.*.grip.bg: parentrelative
+
+menu.border.color: #464a6e
+menu.title.bg: flat solid
+menu.title.bg.color: #161930
+menu.title.text.color: #e8edf5
+
+menu.items.bg: flat solid
+menu.items.bg.color: #101224
+menu.items.text.color: #e8edf5
+menu.items.disabled.text.color: #8b96b8
+
+menu.items.active.bg: flat solid
+menu.items.active.bg.color: #2563eb
+menu.items.active.text.color: #ffffff
+
+osd.border.width: 1
+osd.border.color: #161930
+osd.label.text.color: #e8edf5
+osd.bg: flat solid
+osd.bg.color: #101224
+osd.label.bg: flat solid
+osd.label.bg.color: #101224
+osd.hilight.bg: flat solid
+osd.hilight.bg.color: #2563eb
+osd.unhilight.bg: flat solid
+osd.unhilight.bg.color: #161930

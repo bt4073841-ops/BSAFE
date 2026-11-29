@@ -1,0 +1,61 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x64</Platform>
+    <OutputName>bsafe_pe_builder</OutputName>
+    <OutputType>Package</OutputType>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <SuppressIces>ICE61;ICE03</SuppressIces>
+    <!-- ICE validation policy: see bsafe_installer.wixproj (audit W3.13). -->
+    <SuppressValidation Condition=" '$(SuppressValidation)' == '' and '$(Configuration)' != 'Release' ">true</SuppressValidation>
+    <SuppressValidation Condition=" '$(SuppressValidation)' == '' ">false</SuppressValidation>
+    <BsafeWebsite Condition="'$(BsafeWebsite)' == ''">https://www.bsafesoft.com</BsafeWebsite>
+    <!-- PE Builder MSI: publish only the WPF app here; StagePeBuilderBundle copies pre-built recovery + tools (no MSBuild/dotnet inside stage script). -->
+    <_PeBuilderPublishConfig Condition="'$(Configuration)' == 'Recovery'">Release</_PeBuilderPublishConfig>
+    <_PeBuilderPublishConfig Condition="'$(_PeBuilderPublishConfig)' == ''">$(Configuration)</_PeBuilderPublishConfig>
+    <BsafePeBuilderStagingDirRoot>$(BsafeArtifactRoot)\staging\pe_builder_msi\$(_PeBuilderPublishConfig)</BsafePeBuilderStagingDirRoot>
+    <BsafePeBuilderStagingDir>$(BsafePeBuilderStagingDirRoot)\</BsafePeBuilderStagingDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <OutputPath>$(BsafeArtifactRoot)\installers\bsafe_pe_builder\Debug\</OutputPath>
+    <IntermediateOutputPath>$(BsafeArtifactRoot)\obj\installer\bsafe_pe_builder\Debug\</IntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64' Or '$(Configuration)|$(Platform)'=='Recovery|x64'">
+    <OutputPath>$(BsafeArtifactRoot)\installers\bsafe_pe_builder\Release\</OutputPath>
+    <IntermediateOutputPath>$(BsafeArtifactRoot)\obj\installer\bsafe_pe_builder\Release\</IntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);BSAFE_VERSION=$(BsafeVersion);BSAFE_PEBUILDER_STAGING_DIR=$(BsafePeBuilderStagingDir);BSAFE_WEBSITE=$(BsafeWebsite)</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup>
+    <CoreCompileDependsOn>PublishPeBuilderBundleForMsi;$(CoreCompileDependsOn)</CoreCompileDependsOn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\bsafe_installer\BsafeFriendlyProgressText.wxs" />
+    <!-- Audit W8.7: aligned with WixToolset.Sdk (5.0.2) and Util.wixext.
+         W10.6: versions now centralised in Directory.Packages.props. -->
+    <PackageReference Include="WixToolset.UI.wixext" />
+    <PackageReference Include="WixToolset.Util.wixext" />
+  </ItemGroup>
+  <Target Name="PublishPeBuilderBundleForMsi" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'">
+    <RemoveDir Directories="$(BsafePeBuilderStagingDirRoot)" Condition="Exists('$(BsafePeBuilderStagingDirRoot)')" />
+    <Exec Command="dotnet publish &quot;$(MSBuildThisFileDirectory)..\bsafe_pe_builder\BSAFE.PeBuilder.csproj&quot; -c $(_PeBuilderPublishConfig) -r win-x64 -p:BsafePeBuilderSelfContained=true -p:StagePeBuilderBundle=true -p:StagePeBuilderBundleCopyOnly=true -o &quot;$(BsafePeBuilderStagingDirRoot)&quot;" />
+  </Target>
+  <Target Name="VerifyPeBuilderStagingRecoveryMedia" AfterTargets="PublishPeBuilderBundleForMsi" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Text="PE Builder MSI staging missing bsafe_ui\RecoveryMedia\BootHidden.vbs under $(BsafePeBuilderStagingDirRoot). Re-run StagePeBuilderBundle from a full repo." Condition="!Exists('$(BsafePeBuilderStagingDir)bsafe_ui\RecoveryMedia\BootHidden.vbs')" />
+    <Error Text="PE Builder MSI staging missing bsafe_ui\RecoveryMedia\BootPeCoreFragment.vbs under $(BsafePeBuilderStagingDirRoot). Re-run StagePeBuilderBundle from a full repo." Condition="!Exists('$(BsafePeBuilderStagingDir)bsafe_ui\RecoveryMedia\BootPeCoreFragment.vbs')" />
+    <Error Text="PE Builder MSI staging missing dist\recovery-publish\bsafe_recovery.exe. Build bsafe (Recovery|x64) and publish recovery UI to artifacts\staging\pe-builder-recovery-publish before building this installer." Condition="!Exists('$(BsafePeBuilderStagingDir)dist\recovery-publish\bsafe_recovery.exe')" />
+    <Error Text="PE Builder MSI staging missing dist\recovery-publish\bsafe_recovery_ui.exe. Run: dotnet publish bsafe_ui\bsafe_ui.csproj -c Release -r win-x64 --self-contained true -o artifacts\staging\pe-builder-recovery-publish, then rename bsafe_ui.exe -> bsafe_recovery_ui.exe and copy bsafe_ui\RecoveryMedia\*.cmd|*.vbs alongside (or use tools\Stage-PeBuilderBundle.ps1 which does this automatically)." Condition="!Exists('$(BsafePeBuilderStagingDir)dist\recovery-publish\bsafe_recovery_ui.exe')" />
+  </Target>
+  <Target Name="CleanInstallerOutputs" BeforeTargets="Clean">
+    <ItemGroup>
+      <InstallerArtifacts Include="$(MSBuildThisFileDirectory)bin\**\*.msi" />
+      <InstallerArtifacts Include="$(MSBuildThisFileDirectory)bin\**\*.wixpdb" />
+      <InstallerArtifacts Include="$(BsafeArtifactRoot)\installers\bsafe_pe_builder\**\*.msi" />
+      <InstallerArtifacts Include="$(BsafeArtifactRoot)\installers\bsafe_pe_builder\**\*.wixpdb" />
+    </ItemGroup>
+    <Delete Files="@(InstallerArtifacts)" />
+    <RemoveDir Directories="$(BsafeArtifactRoot)\staging\pe_builder_msi\Debug" Condition="Exists('$(BsafeArtifactRoot)\staging\pe_builder_msi\Debug')" />
+    <RemoveDir Directories="$(BsafeArtifactRoot)\staging\pe_builder_msi\Release" Condition="Exists('$(BsafeArtifactRoot)\staging\pe_builder_msi\Release')" />
+  </Target>
+</Project>

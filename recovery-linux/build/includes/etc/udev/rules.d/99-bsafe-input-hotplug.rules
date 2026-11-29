@@ -1,0 +1,4 @@
+# Hot-plugged pointer devices after live boot: load drivers (no X11 in udev context).
+SUBSYSTEM=="input", ACTION=="add", KERNEL!="mice", KERNEL!="mouse*", \
+  PROGRAM="/usr/bin/test -f /run/bsafe-usb-automount-enabled", RESULT=="0", \
+  RUN+="/bin/sh -c 'BSAFE_POINTER_KERNEL_ONLY=1 exec /usr/local/sbin/bsafe-touchpad-enable'"

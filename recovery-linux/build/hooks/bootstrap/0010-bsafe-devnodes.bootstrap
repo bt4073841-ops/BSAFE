@@ -1,0 +1,13 @@
+#!/bin/bash
+# WSL / minimal bootstrap: ensure /dev nodes exist once debootstrap has created the chroot.
+set -e
+CHROOT="${2:-chroot}"
+[ -d "$CHROOT" ] || CHROOT="$(pwd)/chroot"
+[ -d "$CHROOT" ] || exit 0
+
+mkdir -p "$CHROOT/dev/pts"
+if [ ! -c "$CHROOT/dev/null" ]; then
+  rm -f "$CHROOT/dev/null"
+  mknod -m 666 "$CHROOT/dev/null" c 1 3 2>/dev/null || true
+fi
+exit 0

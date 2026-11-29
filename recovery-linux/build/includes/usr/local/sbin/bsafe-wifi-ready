@@ -1,0 +1,19 @@
+#!/bin/sh
+# Prepare Wi-Fi before NetworkManager: rfkill unblock and base wireless modules.
+# DNS / DHCP belong to NetworkManager; do not configure iwd or custom resolvconf here.
+set +e
+if command -v rfkill >/dev/null 2>&1; then
+  rfkill unblock wifi 2>/dev/null || true
+  rfkill unblock all 2>/dev/null || true
+fi
+if command -v modprobe >/dev/null 2>&1; then
+  for m in cfg80211 mac80211; do
+    modprobe "$m" 2>/dev/null || true
+  done
+fi
+if command -v udevadm >/dev/null 2>&1; then
+  udevadm settle --timeout=8 2>/dev/null || true
+fi
+mkdir -p /var/lib/NetworkManager /run/NetworkManager 2>/dev/null || true
+chmod 0755 /var/lib/NetworkManager /run/NetworkManager 2>/dev/null || true
+exit 0

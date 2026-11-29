@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE - Recovery USB (WinPE and ADK setup)</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / Recovery USB setup</div>
+      <h1>Recovery USB (Windows ADK and WinPE)</h1>
+      <p class="lead">Use this guide to install Microsoft’s <strong>Windows Assessment and Deployment Kit (ADK)</strong> and the <strong>WinPE</strong> add-on on a Windows PC. Then use <strong>BSAFE PE Builder</strong> (separate MSI) to create a bootable BSAFE recovery USB or ISO. BSAFE supplies the recovery application and branding through that installer; Microsoft supplies WinPE through the ADK. If you use the <strong>BSAFE licensing portal</strong>, the same steps are published under <strong>Documentation → Recovery USB</strong> (<code>/docs/recovery</code> on your portal site).</p>
+
+      <div style="border:1px solid #c8a000; background:#fff7d8; padding:12px 14px; margin:14px 0; border-radius:4px;">
+        <strong style="color:#7a6000;">Before you boot the recovery USB on a customer machine: disable Secure Boot.</strong>
+        <p style="margin:6px 0 0;">The BSAFE recovery USB and ISO are produced from your locally installed Microsoft Windows ADK and WinPE add-on. The bootloader is whatever the ADK installs on your build machine. On many customer PCs, especially OEM laptops shipped with Windows 11, <strong>UEFI Secure Boot is enabled by default</strong> and will reject anything that is not signed with the exact set of certificates the firmware trusts.</p>
+        <p style="margin:6px 0 0;">In practice, when the recovery USB does not appear in the boot menu (or shows a "Security Violation" / "Boot device not found" message right after the OEM logo), the cause is almost always Secure Boot. Have the on-site technician:</p>
+        <ol style="margin:6px 0 0 18px;">
+          <li>Locate the <strong>BitLocker recovery key</strong> for the affected machine first (toggling Secure Boot will trigger a one-time BitLocker recovery prompt on TPM-protected systems).</li>
+          <li>Enter UEFI firmware setup (typically <strong>F2</strong>, <strong>F10</strong>, <strong>Del</strong>, or <strong>Esc</strong> at power-on; Dell uses F2/F12, HP uses Esc/F9, Lenovo uses F1/F12).</li>
+          <li>Set <strong>Secure Boot</strong> to <strong>Disabled</strong> (some OEMs hide this until you set a UEFI <strong>Supervisor / Admin password</strong>).</li>
+          <li>Save and exit, then boot from the BSAFE USB.</li>
+          <li>After recovery, re-enable Secure Boot if the customer requires it. The first reboot will prompt for the BitLocker recovery key.</li>
+        </ol>
+        <p style="margin:6px 0 0;">If your organization has its own UEFI signing process, you can sign the WinPE bootloader and enroll your CA into the firmware DB; BSAFE does not ship a signing pipeline for that, but the build artifacts under <code>tools\Build-RecoveryIso.ps1</code> are compatible with standard <code>signtool</code> / EV certificate workflows.</p>
+      </div>
+
+      <h2>What BSAFE includes vs what Microsoft includes</h2>
+      <ul>
+        <li><strong>From BSAFE</strong> (during the build): <code>bsafe_recovery.exe</code>, the recovery UI, boot scripts (<code>BsafePeBoot.vbs</code>, splash HTA when present), solid-color WinPE wallpaper, and related files from your product tree. These are merged into the image by the build script.</li>
+        <li><strong>From Microsoft</strong> (on your PC): WinPE base image, optional component packages (<code>.cab</code> files under the ADK), and tools such as <code>copype</code>, DISM, and <code>MakeWinPEMedia</code>. We cannot redistribute those files; you install them with the ADK.</li>
+      </ul>
+
+      <h2>Requirements</h2>
+      <ul>
+        <li>64-bit Windows 10 or Windows 11 PC where you will run the build (not the machine you are recovering).</li>
+        <li>Administrator rights when the build runs (User Account Control).</li>
+        <li>Internet access to download the ADK installer from Microsoft.</li>
+        <li>USB flash drive (8&nbsp;GB or larger recommended); <strong>everything on that volume will be erased</strong> when you create recovery media.</li>
+        <li><strong>BSAFE PE Builder (MSI)</strong> ships <code>BSAFE.PeBuilder.exe</code>, <code>tools\Build-RecoveryIso.ps1</code>, <code>tools\Run-BuildRecoveryIso-Ui.ps1</code>, pre-built recovery binaries under <code>dist\recovery-publish</code>, and media files. A normal <strong>BSAFE Agent</strong> install does not include this bundle. You do <strong>not</strong> need Visual Studio or the .NET SDK on the build PC when using the MSI staging.</li>
+        <li>If you build recovery media from a <strong>raw source tree</strong> (not the PE Builder MSI), you need Visual Studio Build Tools or Visual Studio with MSBuild, and the .NET SDK, because the script compiles recovery binaries. If the build reports missing MSBuild or <code>dotnet</code>, install Build Tools from Microsoft.</li>
+      </ul>
+
+      <h2>Step 1 - Download the Windows ADK</h2>
+      <ol>
+        <li>Open Microsoft’s ADK download page: <a href="https://learn.microsoft.com/en-us/windows-hardware/get-started/adk-install">Windows Assessment and Deployment Kit (ADK) for Windows</a>.</li>
+        <li>Download the <strong>ADK installer</strong> for your Windows version (Microsoft updates the page as new ADK releases ship).</li>
+        <li>Download the matching <strong>Windows PE add-on</strong> when Microsoft offers it as a separate download for your ADK version. Install the ADK first, then the WinPE add-on, if the installer instructs you to do so.</li>
+      </ol>
+
+      <h2>Step 2 - Install ADK features you need</h2>
+      <p>During setup, include at least:</p>
+      <ul>
+        <li><strong>Deployment Tools</strong> (provides <code>copype</code>, DISM integration, and <code>MakeWinPEMedia</code> for USB/ISO).</li>
+        <li><strong>Windows Preinstallation Environment (WinPE)</strong> / WinPE-related optional components, so the <code>WinPE_OCs</code> folder is installed under <code>Windows Kits\10\Assessment and Deployment Kit\</code>.</li>
+      </ul>
+      <p>If you omit WinPE, BSAFE cannot add optional packages or complete the standard recovery image path.</p>
+
+      <h2>BSAFE PE Builder (MSI) and the ADK shell</h2>
+      <p>After you install <strong>BSAFE PE Builder</strong> from its MSI, the app lives under Program Files with <code>tools</code> and <code>dist</code> next to <code>BSAFE.PeBuilder.exe</code>. The window is laid out like the BSAFE Agent in <strong>three steps</strong>: <strong>Setup</strong> (ADK and WinPE instructions plus status), <strong>Choose output</strong> (USB or ISO, drive list, refresh), and <strong>Create media</strong> (a short summary of what will run, the <strong>Start build (UAC)</strong> button, and <strong>live build output</strong> while the job runs). A <strong>banner splash</strong> appears briefly on startup, same branding as other BSAFE desktop apps.</p>
+      <p>When you click <strong>Start build (UAC)</strong>, Windows still runs an <strong>elevated</strong> PowerShell process, but the PE Builder passes <strong><code>-PeBuilderUiMode</code></strong> to <code>tools\Run-BuildRecoveryIso-Ui.ps1</code> with a hidden window: output is written to a transcript file that the app tails into the <strong>live log</strong>, and you stay in the PE Builder UI instead of watching a separate console. If you run <code>Run-BuildRecoveryIso-Ui.ps1</code> yourself <strong>without</strong> that switch, PowerShell stays visible and waits for <strong>Enter</strong> at the end (useful for troubleshooting).</p>
+      <ul>
+        <li>You still install the <strong>Windows ADK</strong> with <strong>Deployment Tools</strong> and the <strong>WinPE</strong> add-on on that PC (Microsoft does not allow redistributing those files inside BSAFE).</li>
+        <li><code>Build-RecoveryIso.ps1</code> aligns the elevated PowerShell session with Microsoft&apos;s <strong>Deployment and Imaging Tools Environment</strong>: it sets <code>KitsRoot</code>, <code>WinPERoot</code>, <code>OSCDImgRoot</code>, and related tool roots from your installed <code>Assessment and Deployment Kit</code> before calling <code>copype</code> and <code>MakeWinPEMedia</code>. That matches what <code>DandISetEnv.bat</code> does under <code>Deployment Tools</code>, so you normally do <strong>not</strong> need to open the separate Start-menu shortcut for a standard PE Builder build.</li>
+        <li>If the build says <code>copype</code> or <code>MakeWinPEMedia</code> was not found, open the Start menu and run <strong>Deployment and Imaging Tools Environment</strong> as Administrator. That shortcut sets <code>PATH</code> for ADK tools. From that window you can start PowerShell and run the same command the app shows under <strong>Advanced → Copy PowerShell command</strong>, or prepend Oscdimg to <code>PATH</code> as the script suggests.</li>
+        <li>Typical Oscdimg folder (64-bit): under <code>Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg</code> (exact path follows your ADK version). On some installs, <code>copype.cmd</code> also appears under <code>Windows Preinstallation Environment</code>; PE Builder can pass explicit paths, and the script still prefers Oscdimg when both exist.</li>
+        <li>For <strong>USB</strong>, the drive list includes many sticks Windows lists as <strong>fixed</strong> disks. Unless you pick a letter manually, the app tends to select a volume with <strong>reported free space</strong> so an empty-looking default is less likely. Always confirm the letter before starting; the build <strong>formats</strong> the chosen volume.</li>
+      </ul>
+
+      <h2>If copype reports a processor architecture was not found (for example amd64)</h2>
+      <ul>
+        <li>The <strong>Windows PE add-on</strong> for your ADK version must be installed and complete. Without it, folders such as <code>...\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\</code> and the base <code>winpe.wim</code> are missing, and staging cannot succeed.</li>
+        <li>Repair or reinstall the ADK and WinPE add-on from Microsoft&apos;s ADK page, then use <strong>Check ADK again</strong> in BSAFE PE Builder.</li>
+        <li>If you build from a <strong>source checkout</strong> but the MSI-installed app is older, copy the latest <code>tools\Build-RecoveryIso.ps1</code> from your repo into <code>Program Files\BSAFE PE Builder\tools\</code> (next to <code>BSAFE.PeBuilder.exe</code>) so the elevated run picks up script fixes, or reinstall a newer PE Builder bundle.</li>
+      </ul>
+
+      <h2>Step 3 - Create the USB or ISO in BSAFE PE Builder</h2>
+      <ol>
+        <li>Close other apps that might lock the USB volume.</li>
+        <li>Install and open <strong>BSAFE PE Builder</strong> from its MSI on the same PC where the ADK and WinPE are installed.</li>
+        <li>In <strong>Setup</strong>, use <strong>Check ADK again</strong> or the ADK / walkthrough buttons if detection fails.</li>
+        <li>In <strong>Choose output</strong>, select <strong>Bootable USB drive</strong> or <strong>ISO</strong>. For USB, plug in the stick, use <strong>Refresh USB list</strong> if needed, and confirm the correct drive (or type its letter after it appears). BSAFE will not erase the Windows system drive or a non-USB disk. The confirm dialog shows the drive letter, volume label, and size, and asks you to erase that volume. Leave <strong>Skip Microsoft's extra USB format prompt</strong> off unless you already trust the stick; that option skips MakeWinPEMedia's second prompt after BSAFE confirms.</li>
+        <li>In <strong>Create media</strong>, read the summary, then click <strong>Start build (UAC)</strong> and approve the UAC prompt. If Setup shows that your ADK Oscdimg version is not on the BSAFE-tested list, you get a second confirm; Continue passes <code>-RequiredAdkVersion any</code> so the build can proceed.</li>
+        <li>Watch the <strong>live build output</strong> in the same window (WinPE steps can take many minutes). When finished, the app updates status; a full transcript is kept under your user <code>AppData</code> BSAFE folder (see <strong>Advanced → Copy last build log path</strong>).</li>
+      </ol>
+      <p>WinPE media creation is <strong>not</strong> started from BSAFE Agent or fleet manager (removed). Use PE Builder (or run <code>tools\Build-RecoveryIso.ps1</code> from a developer checkout on a machine that has the script and tools).</p>
+      <h2>Operator folder on the USB</h2>
+      <p>After a USB build, the stick has a <strong>BSAFE</strong> folder on the volume root. Copy notes or extra files there; you can open it from Windows before you boot, and from WinPE using the USB drive letter (not <code>X:\</code>). Put Windows driver packages in <strong>BSAFE-PE-Drivers</strong>, not in <strong>BSAFE</strong>.</p>
+
+      <h2>If BSAFE says the ADK was not found</h2>
+      <ul>
+        <li>Confirm Deployment Tools and WinPE are installed (repair or reinstall from the ADK setup if needed).</li>
+        <li>Some enterprises use custom images; ensure <code>Windows Kits\10</code> exists under Program Files or Program Files (x86).</li>
+        <li>In <strong>BSAFE PE Builder</strong>, run <strong>Check ADK again</strong> after you repair or reinstall the ADK.</li>
+        <li>From a full source checkout, developers can run <code>tools\Build-RecoveryIso.ps1</code> directly; see <a href="../developer/bsafe/PE_RECOVERY.html">PE_RECOVERY.html</a>.</li>
+      </ul>
+
+      <h2>Related</h2>
+      <ul>
+        <li><a href="USER_CONFIGURATOR_REFERENCE.html">BSAFE Agent UI map</a></li>
+        <li><a href="../developer/bsafe/PE_RECOVERY.html">PE recovery guide</a> (repository)</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &copy; 2026 .</footer>
+</body>
+</html>

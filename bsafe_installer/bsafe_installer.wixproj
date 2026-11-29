@@ -1,0 +1,111 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x64</Platform>
+    <OutputName>bsafe_agent</OutputName>
+    <OutputType>Package</OutputType>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <SuppressIces>ICE61;ICE03</SuppressIces>
+    <!--
+      ICE validation policy:
+        - Debug / IDE / dev builds default to suppressed (avoids 1631 when
+          the build host cannot talk to the Windows Installer API, e.g.
+          containerised CI without msiexec, or local design-time builds).
+        - Release builds default to validated (audit W3.13). Override with
+          /p:SuppressValidation=true if you genuinely cannot run the ICEs
+          in your CI image.
+    -->
+    <SuppressValidation Condition=" '$(SuppressValidation)' == '' and '$(Configuration)' != 'Release' ">true</SuppressValidation>
+    <SuppressValidation Condition=" '$(SuppressValidation)' == '' ">false</SuppressValidation>
+    <BsafeWebsite Condition="'$(BsafeWebsite)' == '' and '$(BSAFE_PORTAL_URL)' != ''">$(BSAFE_PORTAL_URL)</BsafeWebsite>
+    <BsafeWebsite Condition="'$(BsafeWebsite)' == ''">https://www.bsafesoft.com</BsafeWebsite>
+    <BsafeBinDir>$(BsafeArtifactRoot)\native\x64\$(Configuration)\</BsafeBinDir>
+    <BsafeExeName>bsafe.exe</BsafeExeName>
+    <BsafeServiceBinDir>$(BsafeArtifactRoot)\native\x64\$(Configuration)\</BsafeServiceBinDir>
+    <BsafeServiceExeName>bsafe_service.exe</BsafeServiceExeName>
+    <!-- bsafe_ui is x64 / win-x64 only; path must stay x64 even when solution platform is ARM64|Release. -->
+    <BsafeLocalGuiBinDir>$(BsafeArtifactRoot)\bin\bsafe_ui\x64\$(Configuration)\net8.0-windows\win-x64\</BsafeLocalGuiBinDir>
+    <BSAFE_DRIVERS_DIR Condition="'$(BSAFE_DRIVERS_DIR)' == ''">$(MSBuildThisFileDirectory)..\drivers\</BSAFE_DRIVERS_DIR>
+    <BsafeLiveGuardSys>$(BsafeArtifactRoot)\native\x64\$(Configuration)\bsafe_liveguard.sys</BsafeLiveGuardSys>
+    <BsafeLiveGuardInf>$(MSBuildThisFileDirectory)..\bsafe_liveguard_filter\bsafe_liveguard.inf</BsafeLiveGuardInf>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <OutputPath>$(BsafeArtifactRoot)\installers\bsafe_agent\Debug\</OutputPath>
+    <IntermediateOutputPath>$(BsafeArtifactRoot)\obj\installer\bsafe_agent\Debug\</IntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64' Or '$(Configuration)|$(Platform)'=='Recovery|x64'">
+    <OutputPath>$(BsafeArtifactRoot)\installers\bsafe_agent\Release\</OutputPath>
+    <IntermediateOutputPath>$(BsafeArtifactRoot)\obj\installer\bsafe_agent\Release\</IntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Recovery|x64'">
+    <BsafeBinDir>$(BsafeArtifactRoot)\native\x64\Recovery\</BsafeBinDir>
+    <BsafeExeName>bsafe_recovery.exe</BsafeExeName>
+    <!-- WPF GUI does not emit Recovery artifacts; installer packages Release output in Recovery builds. -->
+    <BsafeLocalGuiBinDir>$(BsafeArtifactRoot)\bin\bsafe_ui\x64\Release\net8.0-windows\win-x64\</BsafeLocalGuiBinDir>
+  </PropertyGroup>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);BSAFE_VERSION=$(BsafeVersion);BSAFE_EXE=$(BsafeBinDir)$(BsafeExeName);BSAFE_SERVICE_EXE=$(BsafeServiceBinDir)$(BsafeServiceExeName);BSAFE_LOCAL_DIR=$(BsafeLocalGuiBinDir);BSAFE_WEBSITE=$(BsafeWebsite);BSAFE_DRIVERS_DIR=$(BSAFE_DRIVERS_DIR);BSAFE_LIVEGUARD_SYS=$(BsafeLiveGuardSys);BSAFE_LIVEGUARD_INF=$(BsafeLiveGuardInf)</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup>
+    <CoreCompileDependsOn>BuildNativePrereqs;PublishBsafeGui;BuildLiveGuardFilter;DetectLiveGuardSys;$(CoreCompileDependsOn)</CoreCompileDependsOn>
+  </PropertyGroup>
+  <ItemGroup>
+    <NativePrereqProjects Include="$(MSBuildThisFileDirectory)..\bsafe\bsafe.vcxproj" />
+    <NativePrereqProjects Include="$(MSBuildThisFileDirectory)..\bsafe_service\bsafe_service.vcxproj" />
+    <NativePrereqProjects Include="$(MSBuildThisFileDirectory)..\bsafe_liveguard_filter\bsafe_liveguard_filter.vcxproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Audit W8.7: aligned with WixToolset.Sdk (5.0.2) and Util.wixext.
+         W10.6: versions now centralised in Directory.Packages.props. -->
+    <PackageReference Include="WixToolset.UI.wixext" />
+    <PackageReference Include="WixToolset.Util.wixext" />
+  </ItemGroup>
+  <!-- When building from solution (e.g. Service post-build), SolutionDir is set and native projects are already built; skip. When building wixproj alone, build native prereqs with MSBuild (dotnet build cannot build C++). -->
+  <Target Name="BuildNativePrereqs" Condition="'$(BuildingSolutionFile)' != 'true' and '$(SolutionDir)' == '' and (!Exists('$(BsafeArtifactRoot)\native\x64\Release\bsafe.exe') or !Exists('$(BsafeArtifactRoot)\native\x64\Release\bsafe_service.exe'))">
+    <PropertyGroup>
+      <_InstallerSolutionDir Condition="'$(SolutionDir)' != ''">$(SolutionDir)</_InstallerSolutionDir>
+      <_InstallerSolutionDir Condition="'$(_InstallerSolutionDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\'))\</_InstallerSolutionDir>
+      <_NativeMsBuild Condition="'$(MSBuildBinPath)' != ''">$(MSBuildBinPath)MSBuild.exe</_NativeMsBuild>
+      <_NativeMsBuild Condition="'$(_NativeMsBuild)' == ''">$(MSBuildToolsPath)MSBuild.exe</_NativeMsBuild>
+    </PropertyGroup>
+    <Exec Condition="'$(_NativeMsBuild)' != ''" Command="&quot;$(_NativeMsBuild)&quot; &quot;$(MSBuildThisFileDirectory)..\bsafe\bsafe.vcxproj&quot; /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=$(_InstallerSolutionDir) /p:SkipAutoMsi=true /t:Build /v:minimal" />
+    <Exec Condition="'$(_NativeMsBuild)' != ''" Command="&quot;$(_NativeMsBuild)&quot; &quot;$(MSBuildThisFileDirectory)..\bsafe_service\bsafe_service.vcxproj&quot; /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=$(_InstallerSolutionDir) /p:SkipAutoMsi=true /t:Build /v:minimal" />
+    <Exec Condition="'$(_NativeMsBuild)' != ''" Command="&quot;$(_NativeMsBuild)&quot; &quot;$(MSBuildThisFileDirectory)..\bsafe_liveguard_filter\bsafe_liveguard_filter.vcxproj&quot; /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=$(_InstallerSolutionDir) /p:SkipAutoMsi=true /t:Build /v:minimal" />
+    <Error Condition="'$(_NativeMsBuild)' == ''" Text="BuildNativePrereqs: MSBuild not found (need Visual Studio MSBuild for C++ projects). Build the solution in Visual Studio first, or build bsafe and bsafe_service so artifacts\native\x64\Release\bsafe.exe and bsafe_service.exe exist, then build the installer." />
+  </Target>
+  <!-- HAVE_LIVEGUARD_SYS cannot be set in a static PropertyGroup: Exists() is
+       evaluated when the wixproj loads, which is before the filter project
+       writes artifacts\...\bsafe_liveguard.sys. -->
+  <Target Name="BuildLiveGuardFilter" Condition="'$(BuildingSolutionFile)' != 'true' and !Exists('$(BsafeLiveGuardSys)')">
+    <PropertyGroup>
+      <_InstallerSolutionDir Condition="'$(SolutionDir)' != ''">$(SolutionDir)</_InstallerSolutionDir>
+      <_InstallerSolutionDir Condition="'$(_InstallerSolutionDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\'))\</_InstallerSolutionDir>
+      <_NativeMsBuild Condition="'$(MSBuildBinPath)' != ''">$(MSBuildBinPath)MSBuild.exe</_NativeMsBuild>
+      <_NativeMsBuild Condition="'$(_NativeMsBuild)' == ''">$(MSBuildToolsPath)MSBuild.exe</_NativeMsBuild>
+    </PropertyGroup>
+    <Exec Condition="'$(_NativeMsBuild)' != ''" Command="&quot;$(_NativeMsBuild)&quot; &quot;$(MSBuildThisFileDirectory)..\bsafe_liveguard_filter\bsafe_liveguard_filter.vcxproj&quot; /p:Configuration=$(Configuration) /p:Platform=x64 /p:SolutionDir=$(_InstallerSolutionDir) /t:Build /v:minimal" />
+  </Target>
+  <Target Name="DetectLiveGuardSys">
+    <PropertyGroup Condition="Exists('$(BsafeLiveGuardSys)')">
+      <DefineConstants>$(DefineConstants);HAVE_LIVEGUARD_SYS=1</DefineConstants>
+    </PropertyGroup>
+    <Message Condition="Exists('$(BsafeLiveGuardSys)')" Text="Packaging bsafe_liveguard.sys from $(BsafeLiveGuardSys)" Importance="high" />
+    <Message Condition="!Exists('$(BsafeLiveGuardSys)')" Text="bsafe_liveguard.sys not found; agent MSI will omit the minifilter." Importance="high" />
+  </Target>
+  <Target Name="PublishBsafeGui" DependsOnTargets="BuildNativePrereqs" Condition="'$(BuildingSolutionFile)' != 'true'">
+    <PropertyGroup>
+      <_LocalConfig Condition="'$(Configuration)' == '' or '$(Configuration)' == 'Recovery'">Release</_LocalConfig>
+      <_LocalConfig Condition="'$(_LocalConfig)' == ''">$(Configuration)</_LocalConfig>
+    </PropertyGroup>
+    <Exec Command="dotnet publish &quot;$(MSBuildThisFileDirectory)..\bsafe_ui\bsafe_ui.csproj&quot; -c $(_LocalConfig) -p:Platform=x64 -r win-x64 --self-contained true -o &quot;$(BsafeArtifactRoot)\bin\bsafe_ui\x64\$(_LocalConfig)\net8.0-windows\win-x64&quot;" />
+  </Target>
+  <Target Name="CleanInstallerOutputs" BeforeTargets="Clean">
+    <ItemGroup>
+      <InstallerArtifacts Include="$(MSBuildThisFileDirectory)bin\**\*.msi" />
+      <InstallerArtifacts Include="$(MSBuildThisFileDirectory)bin\**\*.wixpdb" />
+      <InstallerArtifacts Include="$(BsafeArtifactRoot)\installers\bsafe_agent\**\*.msi" />
+      <InstallerArtifacts Include="$(BsafeArtifactRoot)\installers\bsafe_agent\**\*.wixpdb" />
+    </ItemGroup>
+    <Delete Files="@(InstallerArtifacts)" />
+  </Target>
+</Project>

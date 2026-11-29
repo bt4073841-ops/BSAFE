@@ -1,0 +1,38 @@
+#!/bin/sh
+# Runtime overlay copy source for /usr/lib/resolvconf/libc (see bsafe-wifi-ready).
+set +e
+SYSCONFDIR=/etc/resolvconf
+VARDIR=/run/resolvconf
+KEYDIR="$VARDIR/interface"
+HEAD="$SYSCONFDIR/resolv.conf.d/head"
+
+if [ -f /etc/resolvconf.conf ]; then
+  . /etc/resolvconf.conf
+fi
+: ${resolv_conf:=/run/resolvconf/resolv.conf}
+
+_rebuild() {
+  mkdir -p "$KEYDIR" "$(dirname "$resolv_conf")" 2>/dev/null || true
+  tmp="${resolv_conf}.new"
+  : >"$tmp" 2>/dev/null || true
+  if [ -f "$HEAD" ]; then
+    cat "$HEAD" >>"$tmp" 2>/dev/null || true
+  fi
+  if [ -d "$KEYDIR" ]; then
+    for f in "$KEYDIR"/*; do
+      [ -f "$f" ] || continue
+      cat "$f" >>"$tmp" 2>/dev/null || true
+    done
+  fi
+  if [ ! -s "$tmp" ]; then
+    printf '%s\n' 'nameserver 1.1.1.1' 'nameserver 8.8.8.8' >"$tmp" 2>/dev/null || true
+  fi
+  mv -f "$tmp" "$resolv_conf" 2>/dev/null || cp -f "$tmp" "$resolv_conf" 2>/dev/null || true
+  if [ -e /etc/resolv.conf ] && [ ! -L /etc/resolv.conf ]; then
+    rm -f /etc/resolv.conf 2>/dev/null || true
+  fi
+  ln -sf "$resolv_conf" /etc/resolv.conf 2>/dev/null || true
+}
+
+_rebuild
+exit 0

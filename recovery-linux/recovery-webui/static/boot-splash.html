@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <title>BSAFE Recovery</title>
+  <style>
+    :root {
+      --bg: #1a4a78;
+      --bg2: #121428;
+      --card: #1a1e37;
+      --text: #e8edf5;
+      --muted: #8b96b8;
+      --ring: #3b82f6;
+      --ring-bg: rgba(255, 255, 255, 0.08);
+      --card-border: rgba(70, 82, 150, 0.28);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      height: 100%;
+      background:
+        radial-gradient(1200px 600px at 20% -10%, rgba(37, 99, 235, 0.16), transparent 60%),
+        radial-gradient(900px 500px at 90% 10%, rgba(22, 163, 74, 0.10), transparent 60%),
+        linear-gradient(rgba(11, 15, 25, 0.82), rgba(11, 15, 25, 0.94));
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, sans-serif;
+    }
+    .wrap {
+      min-height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: clamp(1rem, 4vw, 2.5rem) clamp(1rem, 3vw, 2rem) 2.5rem;
+      gap: clamp(1.25rem, 3vw, 2rem);
+    }
+    .brand {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.8rem;
+      max-width: min(72rem, 96vw);
+      padding: 0;
+    }
+    .brand-banner {
+      width: min(90vw, 68rem);
+      max-width: 100%;
+      height: auto;
+      filter: drop-shadow(0 3px 14px rgba(0, 0, 0, 0.3));
+    }
+    .shield-block {
+      position: relative;
+      width: clamp(88px, 18vw, 112px);
+      height: clamp(88px, 18vw, 112px);
+      flex-shrink: 0;
+    }
+    .shield-block img {
+      position: absolute;
+      inset: 12%;
+      width: 76%;
+      height: 76%;
+      object-fit: contain;
+      z-index: 1;
+      filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.4));
+    }
+    .ring-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transform: rotate(-90deg);
+    }
+    .ring-bg {
+      fill: none;
+      stroke: var(--ring-bg);
+      stroke-width: 7;
+    }
+    .ring-progress {
+      fill: none;
+      stroke: var(--ring);
+      stroke-width: 7;
+      stroke-linecap: round;
+      stroke-dasharray: 339.292;
+      stroke-dashoffset: 339.292;
+      animation: ringfill 48s linear forwards;
+    }
+    @keyframes ringfill {
+      to { stroke-dashoffset: 0; }
+    }
+    .titles {
+      text-align: left;
+      min-width: 0;
+    }
+    .brand-name {
+      margin: 0;
+      font-size: clamp(1.75rem, 5.5vw, 2.75rem);
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      line-height: 1.05;
+      color: #7dd3fc;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+    }
+    .brand-tag {
+      margin: 0.35rem 0 0;
+      font-size: clamp(0.7rem, 1.8vw, 0.82rem);
+      font-weight: 600;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .log-panel {
+      width: min(980px, 95vw);
+      min-height: 11rem;
+      max-height: 40vh;
+      overflow: hidden;
+      background: rgba(26, 30, 55, 0.9);
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 0.95rem 1.1rem;
+      font-family: ui-monospace, "Cascadia Code", "Consolas", monospace;
+      font-size: clamp(0.78rem, 1.6vw, 0.88rem);
+      line-height: 1.5;
+      color: var(--text);
+      backdrop-filter: blur(2px);
+    }
+    .log-panel .line {
+      opacity: 0;
+      animation: fadein 0.35s ease forwards;
+    }
+    @keyframes fadein {
+      to { opacity: 1; }
+    }
+    .hint {
+      font-size: clamp(0.72rem, 1.5vw, 0.82rem);
+      color: rgba(240, 246, 252, 0.5);
+      text-align: center;
+      max-width: 32rem;
+      line-height: 1.45;
+    }
+    @media (max-width: 420px) {
+      .brand { flex-direction: column; text-align: center; }
+      .titles { text-align: center; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="brand" aria-labelledby="brand-title">
+      <img class="brand-banner" src="/static/branding/bsafe-banner-dark.png" width="1200" height="160" alt="BSAFE" decoding="async" />
+      <div class="shield-block" aria-hidden="true">
+        <svg class="ring-svg" viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="ring-bg" cx="60" cy="60" r="54" />
+          <circle class="ring-progress" cx="60" cy="60" r="54" id="ring-progress" />
+        </svg>
+        <img src="/static/branding/bsafe-shield.png" width="96" height="96" alt="" decoding="async" />
+      </div>
+      <div class="titles">
+        <h1 class="brand-name" id="brand-title">BSAFE</h1>
+        <p class="brand-tag">Recovery console</p>
+      </div>
+    </header>
+    <pre class="log-panel" id="log-panel" aria-live="polite"></pre>
+    <p class="hint">Starting the recovery console. First boot on slow hardware can take a minute.</p>
+  </div>
+  <script>
+(function () {
+  const logPanel = document.getElementById("log-panel");
+  const ring = document.getElementById("ring-progress");
+  const shown = [];
+  let drip = null;
+  let ringComplete = false;
+  let healthOkAt = null;
+  const t0 = Date.now();
+  const MIN_AFTER_HEALTH_MS = 8000;
+  const MAX_WAIT_MS = 120000;
+
+  if (ring) {
+    ring.addEventListener("animationend", function () { ringComplete = true; }, { once: true });
+  }
+  setTimeout(function () { ringComplete = true; }, 50000);
+
+  function appendLine(text) {
+    const div = document.createElement("div");
+    div.className = "line";
+    div.textContent = text;
+    logPanel.appendChild(div);
+    while (logPanel.childElementCount > 18) {
+      logPanel.removeChild(logPanel.firstChild);
+    }
+    logPanel.scrollTop = logPanel.scrollHeight;
+  }
+
+  function queueLines(newLines) {
+    for (const ln of newLines) {
+      if (!ln || shown.includes(ln)) continue;
+      shown.push(ln);
+    }
+    if (drip !== null) return;
+    drip = setInterval(function () {
+      const domCount = logPanel.querySelectorAll(".line").length;
+      if (domCount >= shown.length) return;
+      appendLine(shown[domCount]);
+    }, 420);
+  }
+
+  async function poll() {
+    let health = false;
+    try {
+      const r = await fetch("/api/health", { cache: "no-store" });
+      health = r.ok;
+    } catch (e) { health = false; }
+
+    if (health && !healthOkAt) healthOkAt = Date.now();
+
+    try {
+      const r = await fetch("/api/boot-status", { cache: "no-store" });
+      if (r.ok) {
+        const j = await r.json();
+        if (j && Array.isArray(j.lines)) queueLines(j.lines);
+      }
+    } catch (e) { /* ignore */ }
+
+    const elapsed = Date.now() - t0;
+    const stableHealth = healthOkAt && (Date.now() - healthOkAt >= 2000);
+    const pastMinAfterHealth = healthOkAt && (Date.now() - healthOkAt >= MIN_AFTER_HEALTH_MS);
+    const go =
+      health &&
+      stableHealth &&
+      pastMinAfterHealth &&
+      ringComplete &&
+      elapsed >= 10000;
+
+    if (go) {
+      location.replace("/");
+      return;
+    }
+    if (elapsed >= MAX_WAIT_MS) {
+      location.replace("/");
+      return;
+    }
+    setTimeout(poll, 500);
+  }
+
+  setTimeout(function () {
+    if (shown.length === 0 && logPanel.querySelectorAll(".line").length === 0) {
+      shown.push("Waiting for boot status…");
+      appendLine(shown[0]);
+    }
+  }, 2000);
+
+  poll();
+})();
+  </script>
+</body>
+</html>

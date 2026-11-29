@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    BENDOC Task 10: integration test harness.
+
+    Unlike BSAFE.BuildIntegrity.Tests (which grep-parses sources and never
+    runs C++ code), the tests here spawn the real bsafe_service.exe in
+    console mode and talk to it over the production named pipe so the
+    wire contract is covered end-to-end. They are intentionally
+    Skippable-style: if the service binary is not present at
+    artifacts/native/x64/Release/bsafe_service.exe, the test reports
+    SKIP rather than FAIL, so contributors who run dotnet test on a
+    fresh checkout without first running MSBuild get a green run instead
+    of a misleading red.
+
+    Why a separate project (not folded into BuildIntegrity):
+      * Integration tests can be slow and have process-lifetime side
+        effects (stray bsafe_service.exe processes, named pipe in use).
+        Keeping them in their own assembly means CI can run the cheap
+        suites first and gate the slow ones behind a "Run Integration?"
+        switch in a future workflow.
+      * The fixture creates singleton pipe state (the service uses the
+        hard-coded pipe name \\.\pipe\BSAFE.LocalControl), so the
+        fixture is scoped per-collection and tests serialize through it.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>BSAFE.Integration.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <!-- Same testhost-lock workaround the other test projects use. -->
+  <Target Name="StopRunningTestHostBeforeBuild" BeforeTargets="BeforeBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -Command &quot;Get-Process -Name 'testhost' -ErrorAction SilentlyContinue | Stop-Process -Force&quot;" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" />
+  </Target>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Xunit.SkippableFact" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+</Project>

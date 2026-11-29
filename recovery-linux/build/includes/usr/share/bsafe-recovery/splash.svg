@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Full-viewport 16:9: solid blue field + centered BSAFE wordmark only. Raster dep: bsafe-banner-dark.png -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <defs>
+    <linearGradient id="screenBlue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" style="stop-color:#2d6ea8"/>
+      <stop offset="1" style="stop-color:#1a4a78"/>
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#screenBlue)"/>
+  <!-- Centered banner PNG (shield + BSAFE); bounding box scales proportionally -->
+  <image x="210" y="440" width="1500" height="200" xlink:href="bsafe-banner-dark.png" preserveAspectRatio="xMidYMid meet"/>
+</svg>

@@ -1,0 +1,19 @@
+/* BSAFE recovery: GTK4 / libadwaita-style header bars (Epiphany and some toolkits). */
+window > headerbar,
+headerbar {
+  background-color: #101224;
+  background-image: none;
+  color: #e8edf5;
+  box-shadow: none;
+}
+
+headerbar button.titlebutton,
+windowcontrols button {
+  color: #ffffff;
+}
+
+headerbar button.titlebutton:hover,
+windowcontrols button:hover {
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.12);
+}

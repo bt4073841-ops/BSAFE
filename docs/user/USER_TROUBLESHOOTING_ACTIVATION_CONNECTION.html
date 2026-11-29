@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE User Guide - Troubleshooting Activation and Connection</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / Troubleshooting</div>
+      <h1>BSAFE User Guide - Troubleshooting Activation and Connection</h1>
+      <p class="lead">Use this page when <strong>BSAFE Agent</strong> cannot connect to the license server or Manager, or licensing activation does not complete.</p>
+
+      <h2>At a glance</h2>
+      <ul>
+        <li>Check service, URL, key, and status output first.</li>
+        <li>Separate connection errors from activation errors.</li>
+        <li>Handle seat-limit issues through activation cleanup.</li>
+        <li>Escalate with logs after two full retry cycles.</li>
+      </ul>
+
+      <h2>Fast triage checklist</h2>
+      <ol>
+        <li>Confirm <strong>BSAFEService</strong> is running (<strong>Logs</strong> &gt; <strong>Status</strong>, or <strong>Start service</strong> on the feedback strip, or Services).</li>
+        <li>Confirm license server URL is correct and reachable (<strong>License</strong> tab).</li>
+        <li>Confirm license key (and Manager URL and <strong>Connection Key</strong> on <strong>Manage</strong> if you use Manager; same value as <code>set-server --api-key</code>).</li>
+        <li>On <strong>Logs</strong>, run <strong>Status</strong> again and capture the new lines.</li>
+      </ol>
+      <div class="section-card">
+        <strong>Fast path:</strong> service up -&gt; <strong>License</strong> Activate/Status (and <strong>Manage</strong> Save/Test if needed) -&gt; copy <strong>Logs</strong> if still failing.
+      </div>
+
+      <h2>Problem: cannot connect to server/manager</h2>
+      <p><strong>Symptoms:</strong> set-server fails, timeout, TLS error, or unreachable host.</p>
+      <p><strong>Checks:</strong></p>
+      <ul>
+        <li>URL format is correct. If the portal uses a base path (e.g. <code>https://example.com/license</code>), include it; do not add extra path segments.</li>
+        <li>DNS/host resolves from the client machine.</li>
+        <li>Port is open and listener is running.</li>
+        <li>TLS certificate is trusted by machine.</li>
+      </ul>
+      <p><strong>Fixes:</strong></p>
+      <ul>
+        <li>Correct the URL on <strong>License</strong> or <strong>Manage</strong> and save or activate again.</li>
+        <li>For dev/test self-signed certs only, use no-verify option.</li>
+        <li>Check local firewall/proxy rules.</li>
+      </ul>
+
+      <h2>Problem: activation failed</h2>
+      <p><strong>Symptoms:</strong> activation returns error, no activated status after action.</p>
+      <p><strong>Checks:</strong></p>
+      <ul>
+        <li>License key is correct.</li>
+        <li>Machine has network access to licensing server.</li>
+        <li>System clock is correct (token and TLS validation can fail with drift).</li>
+      </ul>
+      <p><strong>Fixes:</strong></p>
+      <ul>
+        <li>Retry with <strong>Activate</strong>, then <strong>Status</strong>.</li>
+        <li>Run <strong>Refresh</strong> after successful activation to validate end-to-end.</li>
+      </ul>
+
+      <h2>Problem: seat limit reached</h2>
+      <p><strong>Meaning:</strong> current license has no free machine slots.</p>
+      <p><strong>Fixes:</strong></p>
+      <ul>
+        <li>Revoke stale machine activation from admin/portal flow.</li>
+        <li>Retry activation on the intended machine.</li>
+        <li>If expected fleet size grew, request higher seat count.</li>
+      </ul>
+
+      <h2>Problem: status is stale or inconsistent</h2>
+      <p><strong>Fixes:</strong></p>
+      <ul>
+        <li>Run <strong>Refresh</strong>.</li>
+        <li>If machine identity changed (reimage/clone), use <strong>Clear Cache</strong>, then activate again.</li>
+      </ul>
+
+      <h2>Problem: license server unreachable</h2>
+      <p><strong>Symptoms:</strong> no cached license, network unavailable, or license server down.</p>
+      <p><strong>Recovery:</strong> you do not need a separate token file to restore. Point the agent or recovery tools at an existing backup repo: <strong>restore, verify, browse, list,</strong> and related read-only commands run <strong>without</strong> a machine license. For backup without activating on this machine, use <code>--recovery-mode</code> with an existing repo, or the BSAFE Recovery build for restore-focused media.</p>
+      <p><strong>Normal desktop backup:</strong> activate or refresh so the machine has a cached entitlement when the licensing server is reachable. Scheduled backup under a full install expects a valid cached license, not recovery-only workflows.</p>
+
+      <h2>Problem: Manager shows agent offline or connection went stale</h2>
+      <p>The agent uses <strong>WebSocket</strong> (<code>/ws/agent</code>) for real-time heartbeats and commands; if that fails, it falls back to <strong>HTTP polling</strong> (POST /api/heartbeat, GET /api/commands/pending). Both update the Manager so the agent can stay "online" as long as at least one path works.</p>
+      <p><strong>Things to check:</strong></p>
+      <ol>
+        <li><strong>Manager:</strong> Confirm <code>/ws/agent</code> is reachable. Ensure nothing strips the <code>Upgrade: websocket</code> header or blocks the WebSocket port (same as the Manager HTTPS port).</li>
+        <li><strong>Agent:</strong> If the Manager uses HTTPS with a self-signed certificate, the agent must be configured with "don't verify cert" (e.g. set-server with <code>--dont-verify-cert</code>). That setting is used for both WebSocket and HTTP calls to the Manager.</li>
+        <li><strong>Logs:</strong> On the agent machine, open <code>%ProgramData%\BSAFE\Updater\service_audit.log</code>. Look for <code>ws_agent: WebSocket connected</code>, <code>ws_agent: WebSocket disconnected</code>, <code>ws_agent: WebSocket connection failed, falling back to HTTP polling</code>, and <code>agent_comm heartbeat failed</code>. These show whether the problem is WebSocket, HTTP, or both.</li>
+      </ol>
+      <p>If WebSocket never connects, the agent falls back to HTTP polling: it posts <code>/api/heartbeat</code> about every <strong>15 seconds</strong> when the server is reachable (backoff grows after failures). Over an active WebSocket, heartbeats are sent about every <strong>30 seconds</strong>. If the Manager still shows offline, both paths are likely failing (TLS, wrong Connection Key, or unreachable URL).</p>
+
+      <h2>What to send support</h2>
+      <ul>
+        <li>Timestamp and timezone of failure.</li>
+        <li>Action used and exact error text.</li>
+        <li><strong>Logs</strong> tab text.</li>
+        <li>Server URL (redact secrets).</li>
+        <li>Whether no-verify cert is enabled.</li>
+      </ul>
+
+      <h2>Escalation rule</h2>
+      <p>If two full retry cycles fail (fix URL/key, activate, status on <strong>License</strong>, plus <strong>Logs</strong> &gt; <strong>Status</strong>), escalate with captured log text rather than repeating ad hoc retries.</p>
+      <div class="callout callout-important">
+        <div class="callout-title">Escalate with evidence</div>
+        <p>Share exact error text and output logs. This avoids guesswork and shortens recovery time.</p>
+      </div>
+
+      <h2>Problem: signup or email verification fails (portal admins)</h2>
+      <p>If users cannot sign up or receive verification codes, see <a href="../developer/RUNTIME_NOTES.html">Licensing runtime notes</a> for log locations (Admin &gt; Logs, <code>app-errors.log</code>), SMTP config, and debugging steps.</p>
+
+      <h2>Next steps</h2>
+      <ul>
+        <li>Licensing usage reference: <a href="USER_LOCAL_APP_LICENSING.html">USER_LOCAL_APP_LICENSING.html</a></li>
+        <li>Portal account guide: <a href="USER_PORTAL_USER_GUIDE.html">USER_PORTAL_USER_GUIDE.html</a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

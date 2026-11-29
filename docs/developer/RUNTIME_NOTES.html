@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE Licensing Runtime Notes</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="README.html">Docs index</a> / Operations</div>
+      <h1>BSAFE Licensing Runtime Notes</h1>
+      <p class="lead">This document describes runtime behavior, fault detection, and where to look when things go wrong.</p>
+
+      <h2>PHP (licensing-php)</h2>
+      <h3>Entry points</h3>
+      <ul>
+        <li><strong>index.php</strong> - Front controller. Routes <code>/api/*</code> to api.php, everything else to router.php.</li>
+        <li><strong>api.php</strong> - JSON API (signup, login, licenses, store, etc.). Loaded directly for <code>/api/*</code> requests.</li>
+        <li><strong>admin.php</strong> - Admin panel. Loaded via router when path is <code>/admin</code>.</li>
+      </ul>
+      <h3>Signup handlers (api.php)</h3>
+      <p><code>POST /api/auth/signup/request-code</code> and <code>POST /api/auth/signup/verify-code</code> run <strong>after</strong> normal API bootstrap (config, store, sessions, JWT, <code>cleanText</code>, <code>isoUtc</code>, <code>rate_limit</code>, <code>get_email_cfg</code>) but <strong>before</strong> the default-admin bootstrap block. That order prevents a brand-new signup using the reserved admin email from being auto-granted admin.</p>
+      <p>Signup uses <code>api_require_csrf()</code> for both steps. Email sending uses <code>get_email_cfg($store, $cfg)</code> from <code>includes/email_config.php</code>.</p>
+      <h3>Logs and fault detection</h3>
+      <table>
+        <thead><tr><th>Location</th><th>Contents</th></tr></thead>
+        <tbody>
+          <tr><td><code>lic-data/oops-dump.log</code></td><td>Uncaught exceptions, fatal errors. Shown in Admin &gt; Logs &gt; Oops dump.</td></tr>
+          <tr><td><code>lic-data/app-errors.log</code></td><td>Caught errors (signup, email send). Shown in Admin &gt; Logs &gt; Application errors.</td></tr>
+          <tr><td>PHP <code>error_log</code></td><td>PHP errors, <code>[BSAFE signup]</code> entries. Check Apache <code>error_log</code> or <code>phpinfo()</code>.</td></tr>
+        </tbody>
+      </table>
+      <h3>Email config</h3>
+      <ul>
+        <li><strong>Test email</strong> (Admin &gt; Email): Uses <code>get_email_cfg($store, $cfg)</code> - same source as signup.</li>
+        <li><strong>Signup / MFA / password reset</strong>: All use <code>get_email_cfg($store, $cfg)</code> from database.</li>
+        <li>Config is stored in <code>site_settings</code> (DB or JSON). Save SMTP in Admin &gt; Email before signup works.</li>
+      </ul>
+
+      <hr style="border-color:#2a3a57;margin:24px 0">
+
+      <h2>Debugging signup failures</h2>
+      <ol>
+        <li><strong>Admin &gt; Logs &gt; Application errors</strong> - Check for <code>signup_request_code</code> entries.</li>
+        <li><strong>Admin &gt; Logs &gt; Oops dump</strong> - Uncaught exceptions.</li>
+        <li><strong>PHP:</strong> Check <code>lic-data/app-errors.log</code> and PHP error_log.</li>
+        <li><strong>SMTP:</strong> Ensure Admin &gt; Email settings are saved. Test email uses the same config as signup.</li>
+      </ol>
+      <h3>PHP shared hosting (500 errors)</h3>
+      <p>If the site returns 500 and you cannot access Admin or logs, use the diagnostic script <code>bsafebugs.php</code>. It shows document root, config status, data dir writability, and a test load of the front controller. Only runs on <code>127.0.0.1</code>, <code>::1</code>, or when <code>BSAFE_DEBUG=1</code>. Access via <code>https://your-site/bsafebugs.php</code> from localhost (or with <code>BSAFE_DEBUG</code> set). Blocked by <code>.htaccess</code> for external requests. Remove or rename after fixing.</p>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

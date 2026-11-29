@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE LiveGuard</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / BSAFE LiveGuard</div>
+      <h1>BSAFE LiveGuard</h1>
+      <p class="lead"><strong>BSAFE LiveGuard</strong> is an optional Explorer add-on. Right-click a local <em>file</em> to keep previous saves in the <code>:BSAFE.LiveGuard</code> stream on that file. This is not Flashback backup history.</p>
+
+      <div class="callout callout-important">
+        <div class="callout-title">Requirements</div>
+        <p>LiveGuard talks only to the local BSAFE Agent service. Recoverable copies live on the file as NTFS alternate data streams. They are not written into your backup repository.</p>
+      </div>
+
+      <h2>What you can set</h2>
+      <ul>
+        <li><strong>Enable LiveGuard for this file</strong>: watch the file. When it is written to disk, LiveGuard keeps previous saves in <code>:BSAFE.LiveGuard</code>.</li>
+        <li><strong>Keep previous versions</strong>: how many on-file copies to retain (1 to 5). 0 uses the machine default.</li>
+        <li><strong>Capture now</strong>: force one copy of the on-disk file immediately</li>
+      </ul>
+
+      <h2>What you need</h2>
+      <ul>
+        <li>BSAFE Agent installed, with <strong>BSAFEService</strong> running.</li>
+        <li><code>bsafe_liveguard.msi</code> installed on the same machine (elevated, per-machine).</li>
+        <li>A local <strong>file</strong> path. Network UNC paths are not supported.</li>
+        <li>Modify rights on the live file (AccessCheck by the service).</li>
+      </ul>
+
+      <h2>Install</h2>
+      <ol>
+        <li>Install or upgrade the BSAFE Agent first. The LiveGuard MSI will refuse to install without Agent.</li>
+        <li>Run <code>bsafe_liveguard.msi</code> as administrator.</li>
+        <li>Confirm Start menu: <strong>BSAFE → BSAFE LiveGuard</strong>.</li>
+      </ol>
+      <p>Silent install:</p>
+      <pre><code>msiexec /i bsafe_liveguard.msi /qn</code></pre>
+      <p>Install folder: <code>C:\Program Files\BSAFE LiveGuard\</code>.</p>
+      <p>Installing LiveGuard sets <code>HKLM\Software\bsafe\LiveGuard\Installed=1</code>, which turns LiveGuard on for the Agent. An admin can force it off with <code>HKLM\SOFTWARE\bsafe\Config\LiveGuardForceOff=1</code>, or enable without the MSI via <code>LiveGuardEnabled=1</code>.</p>
+
+      <h2>Use it</h2>
+      <ol>
+        <li>In File Explorer, right-click a local <strong>file</strong>.</li>
+        <li>Point at <strong>BSAFE LiveGuard</strong>.</li>
+        <li>Choose <strong>LiveGuard settings…</strong>, turn <strong>Enable</strong> on, set how many previous versions to keep, then <strong>Apply</strong>.</li>
+      </ol>
+
+      <h2>Restore a previous version</h2>
+      <p>Right-click the file and point at <strong>BSAFE LiveGuard</strong>. The submenu lists the saved copies, newest first, with the time and size of each:</p>
+      <pre><code>BSAFE LiveGuard  &gt;   Restore: Today 07:20  (12 KB)
+                     Restore: Today 06:58  (11 KB)
+                     Restore: Yesterday 18:05  (11 KB)
+                     LiveGuard settings...</code></pre>
+      <p>Pick one and confirm. LiveGuard writes that copy back over the live file and keeps what was there in <code>:BSAFE.LiveGuard</code>, so you can step back again if you picked the wrong one.</p>
+      <p>A file LiveGuard has not captured yet shows a single <strong>No saved copies yet</strong> entry instead.</p>
+
+      <h2>If you delete a file</h2>
+      <p>LiveGuard settings and saved copies belong to the file, not to the name. Delete a file and LiveGuard clears its copies a few seconds later, so a new file you create with the same name starts fresh and unprotected rather than inheriting the old file's settings and history. Turn LiveGuard on again for the new file if you want it protected.</p>
+      <p>This only applies to real deletions. Renaming the file in the same folder keeps LiveGuard settings and on-file copies; the Agent retargets the entry to the new name. Saving from Word, Excel, or any editor that writes to a temporary file first is recognised as the same document. Copies are also left alone when a drive is unplugged or a network share is unreachable.</p>
+
+      <p>Command line:</p>
+      <pre><code>&quot;C:\Program Files\BSAFE LiveGuard\bsafe_liveguard.exe&quot; &quot;D:\path\to\file.docx&quot;</code></pre>
+
+      <h2>LiveGuard vs Flashback</h2>
+      <table>
+        <thead><tr><th>Tool</th><th>What it is for</th></tr></thead>
+        <tbody>
+          <tr><td><strong>BSAFE LiveGuard</strong></td><td>Previous saves stored on the file as <code>:BSAFE.LiveGuard</code>. Not durable backup history.</td></tr>
+          <tr><td><strong>BSAFE Flashback</strong></td><td>Previous versions from your BSAFE backup repository. See <a href="USER_FLASHBACK.html">Flashback</a>.</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Troubleshooting</h2>
+      <table>
+        <thead><tr><th>Message or symptom</th><th>What to try</th></tr></thead>
+        <tbody>
+          <tr><td>Could not reach the BSAFE agent service</td><td>Start <code>BSAFEService</code>. Install or upgrade the Agent.</td></tr>
+          <tr><td>LiveGuard is disabled / machine disabled</td><td>Install LiveGuard MSI, or set <code>LiveGuardEnabled=1</code>. Clear <code>LiveGuardForceOff</code> if set.</td></tr>
+          <tr><td>access denied</td><td>You need modify rights on the file.</td></tr>
+          <tr><td>No Explorer menu</td><td>Confirm <code>bsafe_liveguard.msi</code> is installed (Agent alone does not add this verb).</td></tr>
+        </tbody>
+      </table>
+
+      <p>Developer plan: <a href="../developer/LIVEGUARD_PLAN.md">LIVEGUARD_PLAN.md</a>.</p>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &copy; 2026 .</footer>
+</body>
+</html>

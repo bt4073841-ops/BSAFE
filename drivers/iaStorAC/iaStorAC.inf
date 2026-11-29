@@ -1,0 +1,63 @@
+; iaStorAC.inf - Intel Rapid Storage Technology (RST) / RAID Controller
+; Bundled with BSAFE DHR for offline driver injection.
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = SCSIAdapter
+ClassGuid   = {4D36E97B-E325-11CE-BFC1-08002BE10318}
+Provider    = %INTEL%
+DriverVer   = 06/21/2006,18.0.0.0
+CatalogFile = iaStorAC.cat
+
+[Manufacturer]
+%INTEL% = Intel_Models,NTamd64
+
+[Intel_Models.NTamd64]
+%iaStorAC.DeviceDesc% = iaStorAC_Inst, PCI\VEN_8086&DEV_A352
+%iaStorAC.DeviceDesc% = iaStorAC_Inst, PCI\VEN_8086&DEV_A353
+%iaStorAC.DeviceDesc% = iaStorAC_Inst, PCI\VEN_8086&DEV_06D6
+%iaStorAC.DeviceDesc% = iaStorAC_Inst, PCI\VEN_8086&DEV_06D7
+%iaStorAC.DeviceDesc% = iaStorAC_Inst, PCI\VEN_8086&DEV_A0D3
+%iaStorAC.DeviceDesc% = iaStorAC_Inst, PCI\VEN_8086&DEV_43D6
+%iaStorAC.DeviceDesc% = iaStorAC_Inst, PCI\VEN_8086&DEV_7A62
+%iaStorAC.DeviceDesc% = iaStorAC_Inst, PCI\VEN_8086&DEV_7AE2
+%iaStorAC.DeviceDesc% = iaStorAC_Inst, PCI\VEN_8086&DEV_A182
+%iaStorAC.DeviceDesc% = iaStorAC_Inst, PCI\VEN_8086&DEV_A282
+%iaStorVD.DeviceDesc% = iaStorVD_Inst, PCI\VEN_8086&DEV_2822
+%iaStorVD.DeviceDesc% = iaStorVD_Inst, PCI\VEN_8086&DEV_282A
+%iaStorVD.DeviceDesc% = iaStorVD_Inst, PCI\VEN_8086&DEV_9D03
+
+[iaStorAC_Inst]
+CopyFiles = @iaStorAC.sys
+
+[iaStorAC_Inst.Services]
+AddService = iaStorAC, 0x00000002, iaStorAC_Service_Inst
+
+[iaStorAC_Service_Inst]
+DisplayName    = %iaStorAC.SVCDESC%
+ServiceType    = 1
+StartType      = 0
+ErrorControl   = 3
+ServiceBinary  = %12%\iaStorAC.sys
+LoadOrderGroup = SCSI Miniport
+
+[iaStorVD_Inst]
+CopyFiles = @iaStorVD.sys
+
+[iaStorVD_Inst.Services]
+AddService = iaStorVD, 0x00000002, iaStorVD_Service_Inst
+
+[iaStorVD_Service_Inst]
+DisplayName    = %iaStorVD.SVCDESC%
+ServiceType    = 1
+StartType      = 0
+ErrorControl   = 3
+ServiceBinary  = %12%\iaStorVD.sys
+LoadOrderGroup = SCSI Miniport
+
+[Strings]
+INTEL = "Intel Corporation"
+iaStorAC.DeviceDesc = "Intel RST Controller (AHCI)"
+iaStorAC.SVCDESC = "Intel Rapid Storage Technology Driver"
+iaStorVD.DeviceDesc = "Intel RST VMD Controller"
+iaStorVD.SVCDESC = "Intel RST VMD Managed Controller Driver"

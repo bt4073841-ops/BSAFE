@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE Roadmap</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="README.html">Docs index</a> / Roadmap</div>
+      <h1>BSAFE Roadmap</h1>
+
+      <h2>Completed</h2>
+      <ul>
+        <li>Core backup/restore/verify + repo layout consolidation.</li>
+        <li>Encryption at rest (AES-256-GCM), mount/browse/get workflows, rescue/resume support.</li>
+        <li>Licensing server with portal, admin panel, OAuth (Google/Microsoft), MFA, billing (Stripe/PayPal).</li>
+        <li>Admin panel: General, Users, Licenses, Updates, Security, Backup, and Manager tabs.</li>
+        <li>Backup management: server-side folder browser (cross-platform), absolute path support, scheduled backup groundwork.</li>
+        <li>Manager connection settings (API key, URL, TLS cert ignore for dev).</li>
+        <li>Management Server with auth, TLS, admin dashboard, remote operations.</li>
+        <li>Service suite: <code>bsafe_service.exe</code> (Windows service), <code>bsafe_ui.exe</code> (WPF configurator), <code>bsafe_core</code> (static library linked by CLI and service).</li>
+        <li>Local configurator app with license status indicator, dark-theme input styling, dashboard metrics.</li>
+        <li>MSI agent installer WiX project <code>bsafe_installer</code>; output file <code>bsafe_agent.msi</code> (version shown in MSI file properties).</li>
+        <li><strong>BSAFE Flashback</strong> (<code>bsafe_flashback.msi</code>): Explorer add-on with Agent self-service recover — probe, list previous <em>file</em> versions, restore / Save as. Folder recover not shipped yet.</li>
+        <li><strong>BSAFE LiveGuard</strong> (<code>bsafe_liveguard.msi</code>): Explorer add-on for short-lived local crash copies (autosave watcher + optional NTFS ADS). Not repo CDP; see <a href="LIVEGUARD_PLAN.md">LIVEGUARD_PLAN.md</a>.</li>
+        <li>Recovery build (<code>bsafe_recovery.exe</code>) for WinPE rescue disks.</li>
+        <li>Updater control-plane baseline and service-side updater verbs.</li>
+        <li>IPC named-pipe protocol with trust model and machine-parseable output.</li>
+        <li>Hardening guides and OWASP ASVS readiness assessment.</li>
+      </ul>
+
+      <h2>In progress</h2>
+      <ul>
+        <li>Different Hardware Restore (DHR): inject boot-critical storage drivers so restored images boot on dissimilar hardware. Uses DISM offline injection with bundled and user-supplied driver INFs.</li>
+        <li>Scheduled backup automation (server-side cron/timer).</li>
+        <li>Direct extraction of MVP service verbs to typed <code>bsafe_core</code> calls (reducing <code>run_cli</code> reliance).</li>
+        <li>Updater telemetry event coverage expansion.</li>
+      </ul>
+
+      <h2>Future</h2>
+      <ul>
+        <li>Signed binaries and MSI (code signing).</li>
+        <li>Dashboard remote control and policy assignment from Manager.</li>
+        <li>Fleet management: centralized backup scheduling across managed clients.</li>
+        <li>Multi-volume latest pointers and optional iSCSI path.</li>
+        <li>Cloud backup destination support (Azure Blob, S3).</li>
+        <li><strong>Cloud backup</strong> (business licensing): auto git on changes. Service monitors folder, backs up each new version on save. Retention: keep last 3 versions per file (configurable). Restore: browse and restore individual files, or export to ISO/IMG/VHDX. Design: <a href="design/ONEDRIVE_BACKUP_DESIGN.html">Cloud backup design</a>.</li>
+        <li>PE rescue disk ISO builder / documentation.</li>
+        <li>Licensing portal: align on-disk release filenames (<code>BSAFE_Installer_&lt;version&gt;.msi</code> in PHP today) with shipped <code>bsafe_agent.msi</code> naming to reduce operator confusion.</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

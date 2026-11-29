@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Retention and GC</title>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../../README.html">Docs index</a> / BSAFE</div>
+      <h1>Retention and GC</h1>
+      <p>GC and repack implement rolling retention while preserving recoverability, including delta-chain parent protection.</p>
+
+      <h2>How restore points work</h2>
+      <ul>
+        <li>Each backup run writes a manifest.</li>
+        <li>Standard mode manifests are full logical points; delta mode uses parent chains.</li>
+        <li>Restore resolves required chain automatically for retained manifests.</li>
+      </ul>
+
+      <h2>GC behavior (<code>gc</code>)</h2>
+      <ol>
+        <li>Build keep set by time window and keep-latest policy.</li>
+        <li>Protect parent chains of kept delta manifests. The live chunk set is the union of the OWN entries of every manifest reachable from a kept manifest (kept leaf plus all ancestors via <code>parent</code>), reading each manifest file once.</li>
+        <li>Delete dropped manifests and rewrite index to live chunk set.</li>
+        <li>Delete unreferenced packs.</li>
+      </ol>
+
+      <h2>Repack behavior (<code>repack</code>)</h2>
+      <p>Uses the same keep set logic, then rewrites packs/index to compact live data.</p>
+
+      <h2>Observability (telemetry phases)</h2>
+      <p>When run with <code>--telemetry</code> (the service always forces this for <code>gc</code> and <code>repack</code>), GC emits a <code>PHASE</code> line for every stage plus a throttled <code>PROGRESS</code> heartbeat (rate-limited to roughly one every 750&nbsp;ms) during the long index/pack loops. Before this, retention ran completely dark: a long GC on a slow or SMB-backed repo was indistinguishable from a hung process, both to the service watchdog and to the UI (which kept showing the last, now stale, backup ETA).</p>
+      <p>GC phase names, in order:</p>
+      <table>
+        <thead><tr><th>Phase</th><th>Stage</th></tr></thead>
+        <tbody>
+          <tr><td><code>gc_lock</code></td><td>Acquiring the repo lock.</td></tr>
+          <tr><td><code>gc_scan</code></td><td>Enumerating manifests and building the keep set.</td></tr>
+          <tr><td><code>gc_liveset</code></td><td>Walking kept manifests and their parent chains to build the live chunk set.</td></tr>
+          <tr><td><code>gc_index</code></td><td>Rewriting <code>index.bsi</code> to a temp file, keeping only live records, then swapping it in atomically.</td></tr>
+          <tr><td><code>gc_manifests</code></td><td>Deleting pruned manifest files (after the index swap, so the index never describes a chunk reachable only through a deleted manifest).</td></tr>
+          <tr><td><code>gc_packs</code></td><td>Deleting unreferenced pack files and pruned disk manifests.</td></tr>
+          <tr><td><code>gc_finalize</code></td><td>Repointing <code>&lt;latest&gt;</code> if it was pruned; finishing up.</td></tr>
+        </tbody>
+      </table>
+      <p>Repack emits an equivalent <code>repack_*</code> phase family. The service watchdog treats any <code>gc_*</code> / <code>repack_*</code> phase as active monitored work (see <a href="../protocol/PROTOCOL_MESSAGING.html">Messaging Protocol &ndash; watchdog</a>), so a long but healthy retention run resets the no-progress timer via its heartbeats and is not misread as a stalled backup, while a genuinely wedged run is still killed rather than sitting until the operation timeout.</p>
+
+      <h2>Cancellation safety</h2>
+      <p>GC is cooperatively cancellable through <code>GcOptions::shouldCancel</code>. <code>RunGc</code> polls the hook at safe points (between files during the big scans, inside the index-rewrite loop, and immediately before the atomic index swap).</p>
+      <ul>
+        <li><strong>Before the atomic index swap</strong> everything is non-destructive (only a temp index has been written). A cancel here aborts cleanly, removes the temp index, and leaves the repo exactly as it was found.</li>
+        <li><strong>After the swap</strong> GC is committed and no longer honors cancel: finishing the manifest/pack sweep only reclaims space and never risks correctness. A cancel mid-sweep would at worst leave stray unreferenced packs for the next run to collect.</li>
+      </ul>
+      <p>This lets a caller (or the service watchdog) stop a wedged retention run without a hard <code>TerminateProcess</code> that would otherwise orphan <code>repo.lock</code> / <code>bsafe.bst.lock</code>.</p>
+
+      <h2>Repo lock heartbeat on slow shares</h2>
+      <p>The repo lock (<code>RepoLock</code>) runs a background thread that bumps the lock file mtime every few seconds so other processes can tell a live-but-quiet job from a dead one. That thread is <strong>detached</strong>, not joined at teardown. On a wedged network share the mtime bump (an SMB metadata write) can block in the kernel indefinitely; joining it would hang the whole process at destruction even after the real work finished, which is exactly the "backup/retention stuck for hours" symptom. Detaching lets teardown proceed immediately. The thread checks a shared stop flag before every write and never writes after stop is set, so it cannot race the lock file removal.</p>
+
+      <h2>Current limits</h2>
+      <ul>
+        <li>Retention is repo-scoped, not per-volume policy.</li>
+        <li>Single latest pointer per repo (not latest per volume).</li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

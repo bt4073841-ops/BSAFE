@@ -1,0 +1,24 @@
+[Unit]
+Description=BSAFE recovery web UI (localhost only)
+# Listen on loopback only; do not wait on network.target (live images can block there).
+# Do not wait on Wi-Fi (bsafe-wifi-stack); NetworkManager must not block the GUI.
+After=local-fs.target sysinit.target
+
+[Service]
+# Type=simple: unit is "active" when the process exists, not necessarily after bind(2).
+# LightDM starts in parallel; openbox polls /api/health after X is up.
+Type=simple
+# Run as root: the recovery server needs direct access to block devices (sfdisk,
+# parted, mkfs), NetworkManager, and systemctl.
+# This is a localhost-only service on a single-purpose recovery image.
+User=root
+Group=root
+WorkingDirectory=/opt/bsafe-recovery-web
+Environment=PYTHONUNBUFFERED=1
+Environment=LC_ALL=C.UTF-8
+ExecStart=/usr/bin/python3 /opt/bsafe-recovery-web/server.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""bsafe-kiosk-shell: fullscreen WebKitGTK kiosk for the BSAFE recovery web UI.
+
+Renders the localhost recovery UI edge to edge with no window chrome:
+
+  * Undecorated GTK window, sized to the primary monitor, then fullscreen.
+  * Openbox also marks this class fullscreen. If that hint is ignored (common
+    when the window is not resizable), we still cover the screen with move/resize.
+  * No F11 toggle, no URL bar, no toolbar, no menu bar, no right-click context
+    menu, no dev tools, no zoom shortcuts. WebKit2GTK draws zero browser chrome.
+
+Configurable via environment:
+
+  BSAFE_KIOSK_URL       URL to load (default http://127.0.0.1:8765/)
+  BSAFE_KIOSK_DEV       1 = enable WebKit dev tools (debugging only)
+"""
+from __future__ import annotations
+
+import os
+import sys
+from urllib.parse import urlparse
+
+import gi  # type: ignore[import-not-found]
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("WebKit2", "4.1")
+from gi.repository import GLib, Gdk, Gtk, WebKit2  # type: ignore[import-not-found]  # noqa: E402
+
+DEFAULT_URL = "http://127.0.0.1:8765/"
+APP_ID = "com.bsafesoft.recovery.Kiosk"
+ALLOWED_KIOSK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def _monitor_rect() -> tuple[int, int, int, int]:
+    """Return (x, y, width, height) for the primary monitor."""
+    try:
+        display = Gdk.Display.get_default()
+        if display is None:
+            return (0, 0, 1280, 800)
+        monitor = display.get_primary_monitor() or display.get_monitor(0)
+        if monitor is None:
+            return (0, 0, 1280, 800)
+        rect = monitor.get_geometry()
+        x = int(rect.x) if rect.x else 0
+        y = int(rect.y) if rect.y else 0
+        w = int(rect.width) if rect.width else 1280
+        h = int(rect.height) if rect.height else 800
+        if w <= 0:
+            w = 1280
+        if h <= 0:
+            h = 800
+        return (x, y, w, h)
+    except Exception:
+        return (0, 0, 1280, 800)
+
+
+def _window_covers_monitor(window: Gtk.Window) -> bool:
+    """True when the kiosk is already fullscreen or sized to the monitor."""
+    try:
+        gdk_win = window.get_window()
+        if gdk_win is not None:
+            state = gdk_win.get_state()
+            if state & Gdk.WindowState.FULLSCREEN:
+                return True
+        _mx, _my, mw, mh = _monitor_rect()
+        alloc = window.get_allocation()
+        return alloc.width >= max(400, mw - 48) and alloc.height >= max(300, mh - 48)
+    except Exception:
+        return False
+
+
+def _fill_screen(window: Gtk.Window) -> bool:
+    """Cover the primary monitor. Returns True if geometry was changed."""
+    if _window_covers_monitor(window):
+        return False
+    x, y, w, h = _monitor_rect()
+    window.set_decorated(False)
+    window.move(x, y)
+    window.resize(w, h)
+    window.maximize()
+    window.fullscreen()
+    return True
+
+
+def main() -> int:
+    url = (os.environ.get("BSAFE_KIOSK_URL") or DEFAULT_URL).strip() or DEFAULT_URL
+    dev_mode = os.environ.get("BSAFE_KIOSK_DEV", "0") == "1"
+
+    # Setting program name / WM class makes Openbox's <application class="bsafe-kiosk">
+    # rule match this window so fullscreen + no decorations apply before first paint.
+    GLib.set_prgname("bsafe-kiosk")
+    GLib.set_application_name("BSAFE Recovery")
+
+    x, y, w, h = _monitor_rect()
+
+    window = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+    window.set_title("BSAFE Recovery")
+    window.set_wmclass("bsafe-kiosk", "BSAFEKiosk")
+    window.set_decorated(False)
+    # Must stay resizable: GTK/Openbox often refuse fullscreen on a fixed-size window,
+    # which mapped as a tiny square at 0,0 on the live image.
+    window.set_resizable(True)
+    window.set_default_size(w, h)
+    window.move(x, y)
+    window.set_skip_taskbar_hint(True)
+    window.set_skip_pager_hint(True)
+    window.set_role(APP_ID)
+    window.maximize()
+    window.fullscreen()
+
+    webview = WebKit2.WebView()
+    settings = webview.get_settings()
+    settings.set_enable_developer_extras(bool(dev_mode))
+    settings.set_enable_page_cache(False)
+    settings.set_enable_javascript(True)
+    settings.set_enable_smooth_scrolling(True)
+    # Recovery is a local intranet app; HTML5 storage / mediastream are unused.
+    settings.set_enable_html5_database(False)
+    settings.set_enable_html5_local_storage(True)
+    settings.set_javascript_can_access_clipboard(False)
+
+    # No right-click context menu (would expose Inspect / View Source).
+    webview.connect("context-menu", lambda *_args: True)
+    webview.connect("decide-policy", _decide_policy)
+    webview.connect("create", _deny_new_webview)
+
+    webview.load_uri(url)
+    webview.set_can_focus(True)
+    window.set_can_focus(True)
+
+    window.add(webview)
+    window.connect("destroy", Gtk.main_quit)
+    window.connect(
+        "window-state-event",
+        lambda w, event: _enforce_window_state(w, event, webview),
+    )
+    window.connect(
+        "map-event",
+        lambda w, *_a: (_focus_kiosk(w, webview, force_fill=True, grab=True), False)[1],
+    )
+    window.connect(
+        "key-press-event",
+        lambda _w, event: _swallow_kiosk_keys(event),
+    )
+
+    def _on_load_changed(_view, event) -> None:
+        if event == WebKit2.LoadEvent.FINISHED:
+            webview.grab_focus()
+
+    webview.connect("load-changed", _on_load_changed)
+
+    window.show_all()
+    _focus_kiosk(window, webview, force_fill=True, grab=True)
+
+    retries = {"n": 0}
+
+    def _retry_fill() -> bool:
+        retries["n"] += 1
+        _focus_kiosk(window, webview, force_fill=False, grab=False)
+        return retries["n"] < 12
+
+    GLib.timeout_add(250, _retry_fill)
+
+    Gtk.main()
+    return 0
+
+
+def _focus_kiosk(
+    window: Gtk.Window,
+    webview: WebKit2.WebView,
+    force_fill: bool,
+    grab: bool,
+) -> None:
+    """Keep the window covering the screen without yanking HTML input focus."""
+    changed = False
+    if force_fill or not _window_covers_monitor(window):
+        changed = _fill_screen(window)
+    # WebKit only receives keys when the WebView widget, not the Gtk.Window, has
+    # GTK focus. Fullscreen / maximize can leave the window focused and the CLI
+    # / password fields looking selected but dead. Do not grab on every retry:
+    # that steals caret from an input the operator just clicked.
+    if grab or changed:
+        webview.grab_focus()
+
+
+def _swallow_kiosk_keys(event) -> bool:
+    """Belt-and-braces backup to Openbox: refuse F11 / Ctrl+L / Ctrl+T / etc."""
+    keyval = event.keyval
+    state = event.state & (
+        Gdk.ModifierType.CONTROL_MASK
+        | Gdk.ModifierType.SHIFT_MASK
+        | Gdk.ModifierType.MOD1_MASK
+    )
+    ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
+    shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
+    alt = bool(state & Gdk.ModifierType.MOD1_MASK)
+
+    if keyval in (Gdk.KEY_F11, Gdk.KEY_F12):
+        return True
+    if alt and keyval == Gdk.KEY_F4:
+        return True
+    if ctrl and keyval in (
+        Gdk.KEY_l,
+        Gdk.KEY_t,
+        Gdk.KEY_n,
+        Gdk.KEY_w,
+        Gdk.KEY_q,
+        Gdk.KEY_o,
+        Gdk.KEY_u,
+        Gdk.KEY_h,
+        Gdk.KEY_j,
+        Gdk.KEY_d,
+        Gdk.KEY_p,
+        Gdk.KEY_r,
+        Gdk.KEY_plus,
+        Gdk.KEY_minus,
+        Gdk.KEY_0,
+        Gdk.KEY_equal,
+        Gdk.KEY_F5,
+    ):
+        return True
+    if ctrl and shift and keyval in (
+        Gdk.KEY_I,
+        Gdk.KEY_J,
+        Gdk.KEY_R,
+        Gdk.KEY_N,
+        Gdk.KEY_T,
+        Gdk.KEY_W,
+        Gdk.KEY_O,
+        Gdk.KEY_F5,
+    ):
+        return True
+    return False
+
+
+def _uri_allowed_for_main_frame(uri: str) -> bool:
+    parsed = urlparse(uri or "")
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if scheme == "about" and (parsed.path or "").lower() == "about:blank":
+        return True
+    if scheme == "about" and (parsed.path or "").lower() == "blank":
+        return True
+    if scheme != "http":
+        return False
+    return host in ALLOWED_KIOSK_HOSTS
+
+
+def _deny_new_webview(*_args):
+    """Refuse popup/new-window requests from web content."""
+    sys.stderr.write("bsafe-kiosk-shell: blocked popup/new-window request\n")
+    return None
+
+
+def _decide_policy(_webview, decision, decision_type) -> bool:
+    """Allow only localhost top-level navigation; block popup policies."""
+    try:
+        if decision_type == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:
+            sys.stderr.write("bsafe-kiosk-shell: blocked NEW_WINDOW_ACTION\n")
+            decision.ignore()
+            return True
+        if decision_type == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
+            nav = decision.get_navigation_action()
+            req = nav.get_request() if nav is not None else None
+            uri = req.get_uri() if req is not None else ""
+            if not _uri_allowed_for_main_frame(uri):
+                sys.stderr.write(
+                    "bsafe-kiosk-shell: blocked non-local navigation: {0}\n".format(uri)
+                )
+                decision.ignore()
+                return True
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(
+            "bsafe-kiosk-shell: policy handler error: {0}: {1}\n".format(type(exc).__name__, exc)
+        )
+    return False
+
+
+def _enforce_window_state(window: Gtk.Window, event, webview: WebKit2.WebView) -> bool:
+    """Keep the kiosk covering the screen if a shortcut or WM event shrinks it."""
+    state = event.new_window_state
+    if not (state & Gdk.WindowState.FULLSCREEN):
+        if not _window_covers_monitor(window):
+            _fill_screen(window)
+            webview.grab_focus()
+    return False
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(
+            "bsafe-kiosk-shell: fatal: {0}: {1}\n".format(type(exc).__name__, exc)
+        )
+        sys.exit(2)

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE User Guide - Getting Started</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / Getting started</div>
+      <h1>BSAFE User Guide - Getting Started</h1>
+      <p class="lead">This page is for end users who want to install BSAFE, connect to a server, activate licensing, and run a first backup with <strong>BSAFE Agent</strong> (the desktop app; some docs call it the &quot;Local app&quot;).</p>
+
+      <h2>At a glance</h2>
+      <ul>
+        <li>Install BSAFE and open <strong>BSAFE Agent</strong>.</li>
+        <li>Verify service is running.</li>
+        <li>Configure server and activate license.</li>
+        <li>Optionally install <a href="USER_FLASHBACK.html">BSAFE Flashback</a> if you want an Explorer right-click that checks recover permission on a local path.</li>
+        <li>Create and run your first plan.</li>
+        <li>Confirm success in the <strong>Logs</strong> section.</li>
+      </ul>
+
+      <h2>Before you start</h2>
+      <ul>
+        <li>Windows machine with administrator rights for install/service actions.</li>
+        <li>BSAFE installer package provided by your admin.</li>
+        <li>No separate .NET install is required for <strong>BSAFE Agent</strong> when you use the official Windows installer; the GUI brings its own runtime files under the BSAFE program folder.</li>
+        <li>On <strong>Windows Server Core</strong>, the installer skips the desktop Agent app by default (service and <code>bsafe.exe</code> still install). Use the CLI, Manager, or automation. To force the GUI on Core: <code>msiexec /i bsafe_agent.msi BSAFE_INSTALL_AGENT_GUI=1</code> (you may need Windows optional components for WPF).</li>
+        <li>Manager server URL and <strong>Connection Key</strong> (if your team uses Manager; the server also calls this the API key).</li>
+        <li>License key (if your org uses direct licensing activation).</li>
+      </ul>
+
+      <h2>Step 1 - Install BSAFE</h2>
+      <ol>
+        <li>Run the agent MSI as administrator (distribution file is usually <code>bsafe_agent.msi</code>).</li>
+        <li>Finish setup.</li>
+        <li>By default, the installer starts BSAFE Agent after install.</li>
+      </ol>
+      <p>If your deployment script should skip app auto-start, use:</p>
+      <pre>msiexec /i bsafe_agent.msi NOSTART=1</pre>
+      <div class="callout callout-important">
+        <div class="callout-title">Important</div>
+        <p>Run install with administrator privileges so service setup completes successfully.</p>
+      </div>
+
+      <h2>Step 2 - Open BSAFE Agent</h2>
+      <p>Launch <strong>BSAFE Agent</strong> (<code>bsafe_ui.exe</code>) from the Start Menu (shortcut name matches the window title). The app opens on <strong>Backup</strong> with <strong>Choose Backup Action</strong>; there is no separate home page. Top navigation: <strong>Backup</strong>, <strong>Recover</strong>, <strong>Reports</strong>, <strong>Manage</strong>, <strong>License</strong>, <strong>Logs</strong>, and <strong>About</strong>. See <a href="USER_CONFIGURATOR_REFERENCE.html">local app UI map</a> for labels and layout.</p>
+      <figure class="doc-screenshot">
+        <img src="images/agent-backup-landing.png" alt="BSAFE Agent Backup section showing Choose Backup Action with Destination, Plan, and List cards" loading="lazy">
+        <figcaption>Typical first screen: <strong>Backup</strong> and <strong>Choose Backup Action</strong> (example UI; yours may differ slightly by version).</figcaption>
+      </figure>
+
+      <h2>Step 3 - Verify service state</h2>
+      <p>The BSAFE Windows service (<strong>BSAFEService</strong>) must be running for backups and IPC. There is no separate &quot;Service&quot; tab.</p>
+      <ol>
+        <li>Open the <strong>Logs</strong> section and click <strong>Status</strong> to append a service status check to the log.</li>
+        <li>If you see a message that the service is not running, use <strong>Start service</strong> on the feedback strip below the header (UAC prompt), or start <strong>BSAFEService</strong> from <code>services.msc</code>.</li>
+      </ol>
+      <p>Expected result: operations succeed without &quot;service not running&quot; or pipe errors; <strong>Status</strong> output should describe a healthy agent.</p>
+
+      <h2>Step 4 - Configure licensing and Manager (if used)</h2>
+      <ol>
+        <li><strong>License</strong> tab: set <strong>License server URL</strong> and your <strong>License Key</strong> (<code>BSAFE-...</code>). Use <strong>Activate</strong> when you are ready. Optional <strong>Do not verify cert</strong> (dev/test) appears only after an admin sets registry <code>ShowLicenseDontVerifyCert</code> under <code>HKLM\SOFTWARE\bsafe\Config</code> and restarts the app.</li>
+        <li>If your org uses <strong>fleet manager (removed)</strong>, open <strong>Manage</strong> and set <strong>Manager URL</strong> and <strong>Connection Key</strong>, then <strong>Save</strong> or <strong>Test Connection</strong>. (From the command line the same secret is passed as <code>set-server --api-key</code>.) Manager credentials are not entered on the License screen.</li>
+      </ol>
+      <p>For dev/test only with self-signed certs, an administrator can enable the optional <code>Do not verify cert</code> control via registry (see <a href="USER_CONFIGURATOR_REFERENCE.html">Agent UI map</a>).</p>
+      <div class="callout callout-dev">
+        <div class="callout-title">Dev/Test only</div>
+        <p>Do not leave cert verification disabled in production environments.</p>
+      </div>
+
+      <h2>Step 5 - Activate and verify license</h2>
+      <ol>
+        <li>On <strong>License</strong>, click <strong>Activate</strong>.</li>
+        <li>Click <strong>Status</strong> to confirm entitlement.</li>
+        <li>Confirm success in the <strong>Logs</strong> text and the license badge in the header.</li>
+      </ol>
+
+      <h2>Step 6 - Create and run first plan</h2>
+      <ol>
+        <li>Open <strong>Backup</strong>. On <strong>Choose Backup Action</strong>, use <strong>Destination</strong> first if you need a new repo path, or go to <strong>Plan</strong> to create a plan (pick destination, name, volumes, schedule).</li>
+        <li>Click <strong>Save</strong> on the plan form.</li>
+        <li>Use the <strong>List</strong> card to open <strong>Backup Plans</strong>, then use the row action <strong>Run backup</strong> (play icon) or open the plan form and click <strong>Run Plan</strong>.</li>
+      </ol>
+
+      <h2>Step 7 - Confirm result</h2>
+      <ul>
+        <li>Open <strong>Logs</strong> and review the latest lines.</li>
+        <li>Copy the log text if you need to share it with support.</li>
+      </ul>
+
+      <h2>If you get stuck</h2>
+      <ol>
+        <li>On <strong>Logs</strong>, run <strong>Status</strong> again and confirm the service is up.</li>
+        <li>On <strong>License</strong>, confirm URL and key, then <strong>Activate</strong> / <strong>Status</strong>. On <strong>Manage</strong>, confirm Manager URL and Connection Key if you use Manager.</li>
+        <li>Use the troubleshooting page linked below and attach <strong>Logs</strong> content.</li>
+      </ol>
+      <div class="callout callout-tip">
+        <div class="callout-title">Support tip</div>
+        <p>Include <strong>Logs</strong> tab text with timestamps when opening a support request.</p>
+      </div>
+
+      <h2>Quick troubleshooting</h2>
+      <ul>
+        <li><strong>Service not running:</strong> use <strong>Start service</strong> on the feedback strip or start <strong>BSAFEService</strong> in Services, then run <strong>Status</strong> on <strong>Logs</strong>.</li>
+        <li><strong>Activation fails:</strong> verify license server URL, license key, and cert setting.</li>
+        <li><strong>Seat limit reached:</strong> free a machine seat in portal or admin workflows.</li>
+        <li><strong>No new log lines:</strong> run <strong>Status</strong> on <strong>Logs</strong> again after your action.</li>
+      </ul>
+
+      <h2>Next steps</h2>
+      <ul>
+        <li>Screen names in the app: <a href="USER_CONFIGURATOR_REFERENCE.html"><code>USER_CONFIGURATOR_REFERENCE.html</code></a></li>
+        <li>Local app licensing details: <a href="USER_LOCAL_APP_LICENSING.html"><code>USER_LOCAL_APP_LICENSING.html</code></a></li>
+        <li>Backup destinations, encryption, Repo browser: <a href="USER_LOCAL_APP_PLANS.html"><code>USER_LOCAL_APP_PLANS.html</code></a></li>
+        <li>Manager recover and remote browsing: <a href="USER_MANAGER_RECOVER_REMOTE.html"><code>USER_MANAGER_RECOVER_REMOTE.html</code></a></li>
+        <li>Activation/connection troubleshooting: <a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html"><code>USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html</code></a></li>
+        <li>Manager/server reference: <a href="DOCUMENTATION_SERVER.html"><code>DOCUMENTATION_SERVER.html</code></a></li>
+        <li>Recovery kit and escrow (encrypted repos): <a href="USER_RECOVERY_KIT_AND_ESCROW.html"><code>USER_RECOVERY_KIT_AND_ESCROW.html</code></a></li>
+        <li>Full CLI reference: <a href="DOCUMENTATION.html"><code>DOCUMENTATION.html</code></a></li>
+        <li>Licensing portal reference: <a href="DOCUMENTATION_LICENSING_SERVER.html"><code>DOCUMENTATION_LICENSING_SERVER.html</code></a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

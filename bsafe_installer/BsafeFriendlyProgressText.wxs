@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- Friendly progress messages; Template=" " avoids raw ActionData like File: [1] in the status line. -->
+  <Fragment>
+    <UI Id="BsafeFriendlyProgressText">
+      <ProgressText Action="MigrateFeatureStates" Message="Checking related applications. Please wait." Template=" " />
+      <ProgressText Action="GenerateScript" Message="Preparing Windows Installer operations. Please wait." Template=" " />
+      <ProgressText Action="Rollback" Message="Rolling back changes. Please wait." Template=" " />
+      <ProgressText Action="RollbackCleanup" Message="Removing temporary rollback files. Please wait." Template=" " />
+      <ProgressText Action="CostInitialize" Message="Preparing installation. Please wait." Template=" " />
+      <ProgressText Action="FileCost" Message="Calculating disk space. Please wait." Template=" " />
+      <ProgressText Action="CostFinalize" Message="Finalizing installation plan. Please wait." Template=" " />
+      <ProgressText Action="InstallValidate" Message="Verifying installation. Please wait." Template=" " />
+      <ProgressText Action="InstallFiles" Message="Installing application files. Please wait." Template=" " />
+      <ProgressText Action="RemoveFiles" Message="Removing files. Please wait." Template=" " />
+      <ProgressText Action="DuplicateFiles" Message="Updating files. Please wait." Template=" " />
+      <ProgressText Action="MoveFiles" Message="Moving files. Please wait." Template=" " />
+      <ProgressText Action="PatchFiles" Message="Patching files. Please wait." Template=" " />
+      <ProgressText Action="CreateFolders" Message="Creating folders. Please wait." Template=" " />
+      <ProgressText Action="RemoveFolders" Message="Removing folders. Please wait." Template=" " />
+      <ProgressText Action="WriteRegistryValues" Message="Writing registry values. Please wait." Template=" " />
+      <ProgressText Action="RemoveRegistryValues" Message="Removing registry values. Please wait." Template=" " />
+      <ProgressText Action="RegisterProduct" Message="Registering this installation. Please wait." Template=" " />
+      <ProgressText Action="UnregisterProduct" Message="Unregistering this installation. Please wait." Template=" " />
+      <ProgressText Action="CreateShortcuts" Message="Creating shortcuts. Please wait." Template=" " />
+      <ProgressText Action="RemoveShortcuts" Message="Removing shortcuts. Please wait." Template=" " />
+      <ProgressText Action="RemoveExistingProducts" Message="Removing a previous version if present. Please wait." Template=" " />
+      <ProgressText Action="ProcessComponents" Message="Updating components. Please wait." Template=" " />
+      <ProgressText Action="UnpublishComponents" Message="Removing components. Please wait." Template=" " />
+      <ProgressText Action="PublishComponents" Message="Publishing components. Please wait." Template=" " />
+      <ProgressText Action="InstallInitialize" Message="Starting installation. Please wait." Template=" " />
+      <ProgressText Action="InstallFinalize" Message="Finishing installation. Please wait." Template=" " />
+      <ProgressText Action="PublishFeatures" Message="Updating features. Please wait." Template=" " />
+      <ProgressText Action="UnpublishFeatures" Message="Updating features. Please wait." Template=" " />
+      <ProgressText Action="PublishProduct" Message="Publishing product information. Please wait." Template=" " />
+      <ProgressText Action="MsiPublishAssemblies" Message="Publishing assemblies. Please wait." Template=" " />
+      <ProgressText Action="MsiUnpublishAssemblies" Message="Removing assemblies. Please wait." Template=" " />
+      <ProgressText Action="SelfRegModules" Message="Registering modules. Please wait." Template=" " />
+      <ProgressText Action="SelfUnregModules" Message="Unregistering modules. Please wait." Template=" " />
+      <ProgressText Action="BindImage" Message="Binding executables. Please wait." Template=" " />
+      <ProgressText Action="AllocateRegistrySpace" Message="Allocating registry space. Please wait." Template=" " />
+    </UI>
+  </Fragment>
+</Wix>

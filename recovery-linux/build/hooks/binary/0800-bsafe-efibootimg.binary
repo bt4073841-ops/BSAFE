@@ -1,0 +1,167 @@
+#!/bin/sh
+# BSAFE: after lb_binary_syslinux, add a FAT EFI boot image so genisoimage can use
+# -eltorito-alt-boot and isohybrid -u (UEFI USB / Rufus) while keeping isolinux for BIOS.
+# GRUB: boot default immediately (no menu); optional fullscreen PNG on the FAT volume (cmdline matches LB_BOOTAPPEND_LIVE).
+set -eu
+
+LABEL=0800-bsafe-efibootimg
+EFIMG=binary/boot/efiboot.img
+MP=
+
+cleanup() {
+	if [ -n "${MP:-}" ] && [ -d "${MP:-}" ]; then
+		umount "$MP" 2>/dev/null || true
+		rmdir "$MP" 2>/dev/null || true
+	fi
+}
+trap cleanup EXIT INT HUP TERM
+
+if [ ! -f binary/live/vmlinuz ] || [ ! -f binary/live/initrd.img ]; then
+	echo "$LABEL: expected binary/live/vmlinuz and initrd.img after syslinux stage" >&2
+	exit 1
+fi
+
+# Audit W8.1: single source of truth for the kernel cmdline. The wrapper
+# script build-debian-live.sh writes the canonical APPEND to
+# config/bsafe-bootappend-live.txt before calling `lb build`. Both this
+# UEFI hook and the ISOLINUX/BIOS path consume the same string from
+# that file, so a UEFI fallback never boots a different cmdline than
+# the BIOS path. We deliberately fail rather than fall back to a
+# hardcoded value that would drift away from build-debian-live.sh.
+APPEND_FILE='config/bsafe-bootappend-live.txt'
+GRAPHICS_FILE='config/bsafe-bootappend-graphics.txt'
+if [ -f "$APPEND_FILE" ]; then
+	APPEND=$(head -n1 "$APPEND_FILE" | tr -d '\r' | sed 's/[[:space:]]*$//')
+fi
+GRAPHICS_APPEND=""
+if [ -f "$GRAPHICS_FILE" ]; then
+	GRAPHICS_APPEND=$(head -n1 "$GRAPHICS_FILE" | tr -d '\r' | sed 's/[[:space:]]*$//')
+fi
+if [ -z "${APPEND:-}" ]; then
+	# Fallback: scan live-build's config files for LB_BOOTAPPEND_LIVE so
+	# external integrators who hand-build with `lb config` (no wrapper)
+	# still get a coherent UEFI image. Order matches live-build's own
+	# precedence (last-wins, so we read in reverse and break on first).
+	for f in config/source config/binary config/chroot config/common; do
+		[ -f "$f" ] || continue
+		line=$(grep -m1 '^LB_BOOTAPPEND_LIVE=' "$f" 2>/dev/null || true)
+		[ -n "$line" ] || continue
+		val=$(printf '%s\n' "$line" | sed -e 's/^LB_BOOTAPPEND_LIVE=//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/")
+		if [ -n "$val" ]; then
+			APPEND=$val
+			break
+		fi
+	done
+fi
+if [ -z "${APPEND:-}" ]; then
+	echo "$LABEL: no kernel APPEND string available." >&2
+	echo "$LABEL: expected $APPEND_FILE (written by build-debian-live.sh)" >&2
+	echo "$LABEL: or LB_BOOTAPPEND_LIVE= in one of config/{source,binary,chroot,common}" >&2
+	echo "$LABEL: refusing to embed a stale hardcoded cmdline that would diverge from BIOS boot." >&2
+	exit 1
+fi
+
+if [ ! -d chroot ]; then
+	echo "$LABEL: chroot missing" >&2
+	exit 1
+fi
+if ! chroot chroot sh -c 'command -v grub-mkstandalone >/dev/null 2>&1'; then
+	echo "$LABEL: grub-mkstandalone missing in chroot (need grub-common + grub-efi-amd64-bin)" >&2
+	exit 1
+fi
+
+mkdir -p binary/boot
+rm -f "$EFIMG"
+# FAT image for El Torito EFI boot catalog
+truncate -s 32M "$EFIMG"
+mkfs.vfat -F 16 -n BSAFEEFI "$EFIMG"
+
+MP=$(mktemp -d)
+mount -o loop "$EFIMG" "$MP"
+mkdir -p "$MP/EFI/BOOT"
+
+if [ -f config/bsafe-efiboot-splash.png ]; then
+	cp -f config/bsafe-efiboot-splash.png "$MP/EFI/BOOT/splash.png"
+	HAS_SPLASH=1
+else
+	rm -f "$MP/EFI/BOOT/splash.png"
+	HAS_SPLASH=0
+fi
+
+CFG=chroot/tmp/bsafe-grub-embed.cfg
+OUT=chroot/tmp/bsafe-bootx64.efi
+rm -f "$CFG" "$OUT"
+
+{
+	# timeout 3 + hidden: default entry auto-boots; hold Shift for full-graphics entry.
+	printf '%s\n' 'set default=0' 'set timeout=3' 'set timeout_style=hidden'
+	# gfxmode before terminal_output so GRUB never shows text mode.
+	printf '%s\n' 'insmod all_video' 'insmod gfxterm' 'set gfxmode=auto' 'terminal_output gfxterm'
+	# Blue background / foreground so even the first GRUB frame matches the BSAFE splash.
+	printf '%s\n' 'set color_normal=light-blue/blue' 'set color_highlight=white/blue'
+	printf '%s\n' 'set menu_color_normal=light-blue/blue' 'set menu_color_highlight=white/blue'
+	if [ "$HAS_SPLASH" = 1 ]; then
+		printf '%s\n' 'insmod png' 'background_image -m stretch /EFI/BOOT/splash.png'
+	fi
+	# Keep graphical resolution into the kernel (no VT mode-switch flash).
+	printf '%s\n' 'set gfxpayload=keep'
+	# --unrestricted: no password gate.
+	printf '%s\n' "menuentry 'BSAFE Recovery (safe graphics)' --unrestricted {"
+	printf '%s\n' '  search --no-floppy --set=root --file /live/vmlinuz'
+	printf '%s\n' "  linux /live/vmlinuz ${APPEND} gfxpayload=keep"
+	printf '%s\n' '  initrd /live/initrd.img'
+	printf '%s\n' '}'
+	if [ -n "${GRAPHICS_APPEND:-}" ] && [ "${GRAPHICS_APPEND}" != "${APPEND}" ]; then
+		printf '%s\n' "menuentry 'BSAFE Recovery (full graphics)' --unrestricted {"
+		printf '%s\n' '  search --no-floppy --set=root --file /live/vmlinuz'
+		printf '%s\n' "  linux /live/vmlinuz ${GRAPHICS_APPEND} gfxpayload=keep"
+		printf '%s\n' '  initrd /live/initrd.img'
+		printf '%s\n' '}'
+	fi
+} >"$CFG"
+echo "$LABEL: embedded grub.cfg ($CFG):" >&2
+sed 's/^/    /' "$CFG" >&2
+
+chroot chroot grub-mkstandalone \
+	-O x86_64-efi \
+	--modules='part_gpt part_msdos fat iso9660 normal linux echo reboot all_video search search_fs_file png gfxterm' \
+	--locales= \
+	-o /tmp/bsafe-bootx64.efi \
+	'boot/grub/grub.cfg=/tmp/bsafe-grub-embed.cfg'
+
+cp -f "$OUT" "$MP/EFI/BOOT/BOOTX64.EFI"
+rm -f "$CFG" "$OUT"
+
+umount "$MP"
+rmdir "$MP"
+MP=
+trap - EXIT INT HUP TERM
+
+# BIOS: live-build may (re)write isolinux.cfg after config/bootloaders edits.
+# TIMEOUT 1 (0.1s) + MENU HIDDEN: vesamenu never paints, default entry boots immediately.
+# (PROMPT 0 + UI vesamenu.c32 is the standard syslinux quiet-boot recipe.)
+if [ -f binary/isolinux/isolinux.cfg ]; then
+	if grep -qE '^[[:space:]]*TIMEOUT[[:space:]]' binary/isolinux/isolinux.cfg; then
+		sed -i -E 's/^([[:space:]]*)TIMEOUT[[:space:]]+[0-9]+/\1TIMEOUT 1/' binary/isolinux/isolinux.cfg || true
+	else
+		printf '\nTIMEOUT 1\n' >>binary/isolinux/isolinux.cfg
+	fi
+	if grep -qE '^[[:space:]]*PROMPT[[:space:]]' binary/isolinux/isolinux.cfg; then
+		sed -i -E 's/^([[:space:]]*)PROMPT[[:space:]]+[0-9]+/\1PROMPT 0/' binary/isolinux/isolinux.cfg || true
+	else
+		printf 'PROMPT 0\n' >>binary/isolinux/isolinux.cfg
+	fi
+fi
+# MENU HIDDEN belongs in the file that contains the MENU directives (usually stdmenu.cfg or menu.cfg).
+for _menucfg in binary/isolinux/menu.cfg binary/isolinux/stdmenu.cfg; do
+	[ -f "$_menucfg" ] || continue
+	if ! grep -qiE '^[[:space:]]*MENU[[:space:]]+HIDDEN' "$_menucfg"; then
+		printf '\n# BSAFE: hide the syslinux menu entirely; rely on TIMEOUT 1 to auto-boot default.\nMENU HIDDEN\n' >>"$_menucfg"
+	fi
+done
+if [ -f binary/isolinux/live.cfg ]; then
+	# Some live-build/syslinux paths can append LB_BOOTAPPEND_FAILSAFE="none" as a literal token.
+	sed -i -E 's/(^[[:space:]]*append[[:space:]].*)[[:space:]]+none([[:space:]]*)$/\1\2/' binary/isolinux/live.cfg || true
+fi
+
+echo "$LABEL: wrote $EFIMG (UEFI GRUB + splash) + isolinux TIMEOUT for BIOS splash"

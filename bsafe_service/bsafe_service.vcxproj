@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Recovery|x64">
+      <Configuration>Recovery</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{30393A47-9E84-4D85-A6D1-B6398EE6704E}</ProjectGuid>
+    <RootNamespace>bsafe_service</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <TargetName>bsafe_service</TargetName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+    <TargetName>bsafe_service</TargetName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Recovery|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+    <TargetName>bsafe_service</TargetName>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+      <PreprocessorDefinitions>CURL_STATICLIB;NOMINMAX;_UNICODE;UNICODE;BSAFE_VERSION_DEFAULT=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>..\bsafe_core\include;..\bsafe_service_common;..\bsafe\src;..\bsafe_liveguard_filter\include;..\third_party\curl\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <AdditionalLibraryDirectories>$(OutDir);..\third_party\curl\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>bsafe_engine.lib;libcurl-d.lib;zlibd.lib;VssApi.lib;Ole32.lib;OleAut32.lib;bcrypt.lib;Iphlpapi.lib;Ws2_32.lib;Winhttp.lib;Wintrust.lib;Crypt32.lib;Advapi32.lib;Mpr.lib;Wldap32.lib;Normaliz.lib;Secur32.lib;fltLib.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64' Or '$(Configuration)|$(Platform)'=='Recovery|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <PreprocessorDefinitions>CURL_STATICLIB;NOMINMAX;_UNICODE;UNICODE;BSAFE_VERSION_DEFAULT=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <AdditionalIncludeDirectories>..\bsafe_core\include;..\bsafe_service_common;..\bsafe\src;..\bsafe_liveguard_filter\include;..\third_party\curl\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
+      <DebugInformationFormat>None</DebugInformationFormat>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(OutDir);..\third_party\curl\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>bsafe_engine.lib;libcurl.lib;zlib.lib;VssApi.lib;Ole32.lib;OleAut32.lib;bcrypt.lib;Iphlpapi.lib;Ws2_32.lib;Winhttp.lib;Wintrust.lib;Crypt32.lib;Advapi32.lib;Mpr.lib;Wldap32.lib;Normaliz.lib;Secur32.lib;fltLib.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="src\backup_slot.cpp" />
+    <ClCompile Include="src\command_dedup.cpp" />
+    <ClCompile Include="..\bsafe_service_common\state_store.cpp" />
+    <ClCompile Include="..\bsafe_service_common\registry_secret.cpp" />
+    <ClCompile Include="src\ipc_request_reader.cpp" />
+    <ClCompile Include="src\ipc_server.cpp" />
+    <ClCompile Include="src\manager_health_monitor.cpp" />
+    <ClCompile Include="src\manager_http_client.cpp" />
+    <ClCompile Include="src\manager_session.cpp" />
+    <ClCompile Include="src\manager_transport.cpp" />
+    <ClCompile Include="src\manager_ws_client.cpp" />
+    <ClCompile Include="src\liveguard_engine.cpp" />
+    <ClCompile Include="src\liveguard_io.cpp" />
+    <ClCompile Include="src\liveguard_policy.cpp" />
+    <ClCompile Include="src\liveguard_store.cpp" />
+    <ClCompile Include="src\liveguard_watch.cpp" />
+    <ClCompile Include="src\liveguard_filter_client.cpp" />
+    <ClCompile Include="src\recover_authz.cpp" />
+    <ClCompile Include="src\recover_job_queue.cpp" />
+    <ClCompile Include="src\recover_path_map.cpp" />
+    <ClCompile Include="src\recover_policy.cpp" />
+    <ClCompile Include="src\recover_repo_select.cpp" />
+    <ClCompile Include="src\registry_settings.cpp" />
+    <ClCompile Include="src\updater_service.cpp" />
+    <ClCompile Include="src\updater_state.cpp" />
+    <ClCompile Include="src\service_main.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="src\agent_auth_state.h" />
+    <ClInclude Include="src\audit_logger.h" />
+    <ClInclude Include="src\backup_slot.h" />
+    <ClInclude Include="src\backup_watchdog.h" />
+    <ClInclude Include="src\command_dedup.h" />
+    <ClInclude Include="src\ipc_request_reader.h" />
+    <ClInclude Include="src\ipc_server.h" />
+    <ClInclude Include="src\manager_health_monitor.h" />
+    <ClInclude Include="src\manager_http_client.h" />
+    <ClInclude Include="src\manager_session.h" />
+    <ClInclude Include="src\manager_transport.h" />
+    <ClInclude Include="src\manager_ws_client.h" />
+    <ClInclude Include="src\liveguard_engine.h" />
+    <ClInclude Include="src\liveguard_io.h" />
+    <ClInclude Include="src\liveguard_policy.h" />
+    <ClInclude Include="src\liveguard_store.h" />
+    <ClInclude Include="src\liveguard_watch.h" />
+    <ClInclude Include="src\liveguard_filter_client.h" />
+    <ClInclude Include="src\recover_authz.h" />
+    <ClInclude Include="src\recover_job_queue.h" />
+    <ClInclude Include="src\recover_path_map.h" />
+    <ClInclude Include="src\recover_policy.h" />
+    <ClInclude Include="src\recover_repo_select.h" />
+    <ClInclude Include="src\registry_settings.h" />
+    <ClInclude Include="src\update_status_tracker.h" />
+    <ClInclude Include="src\updater_service.h" />
+    <ClInclude Include="src\updater_state.h" />
+    <ClInclude Include="src\ws_handle_gate.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="bsafe_service.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\bsafe_core\bsafe_core.vcxproj">
+      <Project>{7A4A6796-880D-4B87-B0DE-790F2EBB1BE3}</Project>
+      <LinkLibraryDependencies>true</LinkLibraryDependencies>
+      <UseLibraryDependencyInputs>false</UseLibraryDependencyInputs>
+    </ProjectReference>
+    <ProjectReference Include="..\bsafe_engine\bsafe_engine.vcxproj">
+      <Project>{B1E2F3A4-5C6D-7E8F-9012-3456789ABCDE}</Project>
+      <LinkLibraryDependencies>true</LinkLibraryDependencies>
+    </ProjectReference>
+    <!-- Build-order only: ensure bsafe.exe exists before AutoBuildInstallerMsi runs -->
+    <ProjectReference Include="..\bsafe\bsafe.vcxproj">
+      <Project>{C5B6C0D0-6E8B-4A9E-9DBB-5CFA3B616F6C}</Project>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+      <UseLibraryDependencyInputs>false</UseLibraryDependencyInputs>
+    </ProjectReference>
+  </ItemGroup>
+  <Target Name="BuildBsafeCoreFirst" BeforeTargets="Link">
+    <PropertyGroup>
+      <_CoreSolutionDir Condition="'$(SolutionDir)' != ''">$(SolutionDir)</_CoreSolutionDir>
+      <_CoreSolutionDir Condition="'$(_CoreSolutionDir)' == ''">$(MSBuildProjectDirectory)\..\</_CoreSolutionDir>
+    </PropertyGroup>
+    <MSBuild Projects="$(MSBuildProjectDirectory)\..\bsafe_core\bsafe_core.vcxproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration);Platform=$(Platform);SolutionDir=$(_CoreSolutionDir)\" />
+  </Target>
+  <Target Name="BuildBsafeEngineFirst" BeforeTargets="Link">
+    <PropertyGroup>
+      <_EngineSolutionDir Condition="'$(SolutionDir)' != ''">$(SolutionDir)</_EngineSolutionDir>
+      <_EngineSolutionDir Condition="'$(_EngineSolutionDir)' == ''">$(MSBuildProjectDirectory)\..\</_EngineSolutionDir>
+    </PropertyGroup>
+    <MSBuild Projects="$(MSBuildProjectDirectory)\..\bsafe_engine\bsafe_engine.vcxproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration);Platform=$(Platform);SolutionDir=$(_EngineSolutionDir)\" />
+  </Target>
+  <!-- Auto MSI only for Release|x64: Debug stays fast; build bsafe_installer.wixproj with -p:Configuration=Debug when you need a Debug MSI. Set SkipAutoMsi=true to disable (recursive wixproj builds already pass this). -->
+  <Target Name="AutoBuildInstallerMsi" AfterTargets="Build"
+          Condition="'$(Configuration)|$(Platform)'=='Release|x64' and '$(SkipAutoMsi)'!='true'">
+    <PropertyGroup>
+      <_MsiSolutionDir Condition="'$(SolutionDir)' != ''">$(SolutionDir)</_MsiSolutionDir>
+      <_MsiSolutionDir Condition="'$(_MsiSolutionDir)' == ''">$(MSBuildProjectDirectory)\..\</_MsiSolutionDir>
+    </PropertyGroup>
+    <Message Text="Auto-building MSI package via bsafe_installer.wixproj (Release|x64)" Importance="high" />
+    <!-- Fail the build if the MSI step fails (ContinueOnError hid broken WiX/dotnet output and felt like a "successful" build with no MSI). -->
+    <Exec Command="&quot;$(MSBuildToolsPath)\MSBuild.exe&quot; &quot;$(MSBuildProjectDirectory)\..\bsafe_installer\bsafe_installer.wixproj&quot; /t:Build /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=$(_MsiSolutionDir)\" />
+  </Target>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets" />
+</Project>

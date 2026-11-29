@@ -1,0 +1,107 @@
+<Window x:Class="BsafeLiveGuard.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="BSAFE LiveGuard"
+        Height="640" Width="720"
+        MinHeight="520" MinWidth="560"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource BgBrush}"
+        Foreground="{StaticResource TextBrush}"
+        FontFamily="Segoe UI"
+        FontSize="13">
+  <DockPanel Margin="20">
+    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+      <TextBlock Text="BSAFE LiveGuard" FontSize="22" FontWeight="SemiBold"
+                 Foreground="{StaticResource AccentBrush}"/>
+      <TextBlock Text="LiveGuard stores the previous on-disk save each time this file is written, up to the number of copies you pick. Each copy is labelled with that write's time. Flashback is backup history from your BSAFE plan."
+                 TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{StaticResource MutedBrush}"/>
+    </StackPanel>
+
+    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+      <Button x:Name="RefreshVersionsButton" Content="Refresh" Width="90" Height="32" Click="OnRefreshVersionsClick"
+              Margin="0,0,8,0" Background="{StaticResource PanelBrush}" Foreground="{StaticResource TextBrush}"
+              BorderBrush="#FF2A3848" IsEnabled="False"/>
+      <Button x:Name="RestoreButton" Content="Restore" Width="100" Height="32" Click="OnRestoreClick"
+              Margin="0,0,8,0" Background="{StaticResource PanelBrush}" Foreground="{StaticResource TextBrush}"
+              BorderBrush="#FF2A3848" IsEnabled="False"/>
+      <Button x:Name="ApplyButton" Content="Apply" Width="100" Height="32" Click="OnApplyClick"
+              Margin="0,0,8,0" Background="{StaticResource AccentBrush}" Foreground="#FF0B1218"
+              BorderThickness="0" FontWeight="SemiBold" IsEnabled="False"/>
+      <Button Content="Close" Width="90" Height="32" Click="OnCloseClick"
+              Background="{StaticResource PanelBrush}" Foreground="{StaticResource TextBrush}" BorderBrush="#FF2A3848"/>
+    </StackPanel>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel>
+        <Border Background="{StaticResource PanelBrush}" CornerRadius="6" Padding="16" Margin="0,0,0,12">
+          <StackPanel>
+            <TextBlock Text="Path" Opacity="0.7" Margin="0,0,0,4"/>
+            <TextBox x:Name="PathBox" IsReadOnly="True" TextWrapping="Wrap"
+                     Background="#FF0B1218" Foreground="{StaticResource TextBrush}"
+                     BorderBrush="#FF2A3848" Padding="8,6"/>
+            <TextBlock Text="Status" Opacity="0.7" Margin="0,12,0,4"/>
+            <TextBlock x:Name="StatusText" TextWrapping="Wrap" Text="Checking…"/>
+            <Grid Margin="0,12,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="140"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+              </Grid.RowDefinitions>
+              <TextBlock Grid.Row="0" Grid.Column="0" Text="Machine" Opacity="0.7"/>
+              <TextBlock x:Name="MachineText" Grid.Row="0" Grid.Column="1" Text="—" TextWrapping="Wrap"/>
+              <TextBlock Grid.Row="1" Grid.Column="0" Text="Local copies" Opacity="0.7" Margin="0,6,0,0"/>
+              <TextBlock x:Name="VersionsText" Grid.Row="1" Grid.Column="1" Text="—" Margin="0,6,0,0"/>
+              <TextBlock Grid.Row="2" Grid.Column="0" Text="On-file bytes" Opacity="0.7" Margin="0,6,0,0"/>
+              <TextBlock x:Name="BytesText" Grid.Row="2" Grid.Column="1" Text="—" Margin="0,6,0,0"/>
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <Border Background="{StaticResource PanelBrush}" CornerRadius="6" Padding="16" Margin="0,0,0,12">
+          <StackPanel>
+            <CheckBox x:Name="EnableBox" Content="Enable LiveGuard for this file"
+                      Foreground="{StaticResource TextBrush}" Margin="0,0,0,14"
+                      Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="200"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="0" Text="Keep previous versions"
+                         VerticalAlignment="Center" Opacity="0.85"/>
+              <TextBox x:Name="AdsKeepBox" Grid.Column="1" Width="80" HorizontalAlignment="Left"
+                       Background="#FF0B1218" Foreground="{StaticResource TextBrush}"
+                       BorderBrush="#FF2A3848" Padding="6,4"
+                       TextChanged="OnSettingChanged"/>
+            </Grid>
+
+            <TextBlock Text="When enabled, every time Windows writes this file LiveGuard keeps the previous content in :BSAFE.LiveGuard, labelled with that write's time. Flashback is backup history from your BSAFE plan."
+                       TextWrapping="Wrap" Margin="0,14,0,0" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+          </StackPanel>
+        </Border>
+
+        <Border Background="{StaticResource PanelBrush}" CornerRadius="6" Padding="12">
+          <DockPanel MinHeight="160">
+            <TextBlock DockPanel.Dock="Top" Text="Available copies to restore" FontWeight="SemiBold" Margin="4,4,4,8"/>
+            <ListView x:Name="VersionList" Background="#FF0B1218" BorderBrush="#FF2A3848"
+                      Foreground="{StaticResource TextBrush}" SelectionChanged="OnVersionSelectionChanged">
+              <ListView.View>
+                <GridView>
+                  <GridViewColumn Header="Copy" Width="160" DisplayMemberBinding="{Binding Label}"/>
+                  <GridViewColumn Header="When" Width="180" DisplayMemberBinding="{Binding When}"/>
+                  <GridViewColumn Header="Size" Width="100" DisplayMemberBinding="{Binding SizeLabel}"/>
+                </GridView>
+              </ListView.View>
+            </ListView>
+          </DockPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>
+

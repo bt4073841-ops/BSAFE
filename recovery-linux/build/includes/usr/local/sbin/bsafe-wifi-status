@@ -1,0 +1,41 @@
+#!/bin/sh
+# Read-only Wi-Fi snapshot for Linux recovery (NetworkManager + kernel firmware).
+set -f
+echo "=== NetworkManager (Linux Wi-Fi — PE uses Windows wlansvc instead) ==="
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl is-active NetworkManager 2>/dev/null || echo "inactive or unknown"
+  systemctl is-active bsafe-wifi-stack 2>/dev/null || true
+else
+  echo "(no systemctl)"
+fi
+echo ""
+echo "=== rfkill (hardware / soft block) ==="
+if command -v rfkill >/dev/null 2>&1; then
+  rfkill list 2>/dev/null || echo "(rfkill list failed)"
+else
+  echo "(rfkill not installed)"
+fi
+echo ""
+echo "=== Wireless interfaces (ip) ==="
+ip -br link show type wlan 2>/dev/null || ip -br link 2>/dev/null | grep -E '^wl' || echo "(none listed)"
+echo ""
+echo "=== nmcli device status ==="
+if command -v nmcli >/dev/null 2>&1; then
+  nmcli -f DEVICE,TYPE,STATE,CONNECTION device status 2>/dev/null || echo "(nmcli failed)"
+  echo ""
+  echo "=== nmcli device wifi list ==="
+  nmcli -f IN-USE,SSID,SIGNAL,SECURITY device wifi list 2>/dev/null || echo "(wifi list failed)"
+else
+  echo "(nmcli not installed)"
+fi
+echo ""
+echo "=== DNS (/etc/resolv.conf) ==="
+ls -la /etc/resolv.conf 2>/dev/null || true
+cat /etc/resolv.conf 2>/dev/null || echo "(missing)"
+echo ""
+echo "=== iw dev (may need: sudo iw dev) ==="
+if command -v iw >/dev/null 2>&1; then
+  iw dev 2>/dev/null || echo "(no permission or no wireless — try sudo iw dev)"
+else
+  echo "(iw not installed)"
+fi

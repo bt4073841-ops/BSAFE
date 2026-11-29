@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE User Guide - Portal</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / Portal</div>
+      <h1>BSAFE User Guide - Portal</h1>
+      <p class="lead">This page is for end users of the web portal: account access, profile updates, and license visibility.</p>
+
+      <h2>At a glance</h2>
+      <ul>
+        <li>Create account with verification flow.</li>
+        <li>Sign in and complete MFA if enabled.</li>
+        <li>Manage profile, password, and license visibility in account page.</li>
+        <li>Check the Alerts icon (bell) for renewals, payment issues, security notices, and site maintenance.</li>
+        <li>Use support flow for seat and billing edge cases.</li>
+      </ul>
+
+      <h2>Main portal pages</h2>
+      <ul>
+        <li><code>/</code> landing page</li>
+        <li><code>/store</code> plans and checkout</li>
+        <li><code>/docs</code> documentation</li>
+        <li><code>/login</code> sign in</li>
+        <li><code>/signup</code> sign up with verification</li>
+        <li><code>/account</code> account dashboard</li>
+        <li><code>/alerts</code> alerts (renewals, payment issues, security, maintenance; members only)</li>
+        <li><code>/downloads</code> Agent and Manager installers (members only)</li>
+        <li><code>/support</code> contact support (members only; subject and message form, throttled)</li>
+      </ul>
+      <p>If your portal is deployed under a subdirectory (e.g. <code>https://example.com/license</code>), all paths are prefixed (e.g. <code>/license/store</code>, <code>/license/login</code>).</p>
+      <figure class="doc-screenshot">
+        <img src="images/portal-docs-overview.png" alt="Portal documentation overview" loading="lazy">
+        <figcaption>Website documentation (<code>/docs/overview</code>, <code>portal-docs-overview.png</code>).</figcaption>
+      </figure>
+      <figure class="doc-screenshot">
+        <img src="images/portal-downloads.png" alt="Portal downloads" loading="lazy">
+        <figcaption>Downloads (<code>portal-downloads.png</code>; members only).</figcaption>
+      </figure>
+
+      <h2>Account creation and login</h2>
+      <ol>
+        <li>Open <code>/signup</code> and request verification code.</li>
+        <li>Enter code to complete signup.</li>
+        <li>Sign in at <code>/login</code>.</li>
+        <li>If MFA is enabled, complete MFA verification.</li>
+      </ol>
+      <figure class="doc-screenshot">
+        <img src="images/portal-signup.png" alt="Portal sign up page" loading="lazy">
+        <figcaption>Sign up (<code>portal-signup.png</code>).</figcaption>
+      </figure>
+      <figure class="doc-screenshot">
+        <img src="images/portal-login.png" alt="Portal sign in page" loading="lazy">
+        <figcaption>Sign in (<code>portal-login.png</code>).</figcaption>
+      </figure>
+
+      <h2>Password reset flow</h2>
+      <ol>
+        <li>Open reset-password page from login.</li>
+        <li>Request reset code for your email.</li>
+        <li>Verify code and set new password.</li>
+      </ol>
+      <figure class="doc-screenshot">
+        <img src="images/portal-reset-password.png" alt="Portal password reset" loading="lazy">
+        <figcaption>Password reset request (<code>portal-reset-password.png</code>).</figcaption>
+      </figure>
+      <div class="callout callout-tip">
+        <div class="callout-title">Tip</div>
+        <p>If reset emails are delayed, wait a short period before requesting another code to avoid rate-limit delays.</p>
+      </div>
+
+      <h2>Using the account dashboard</h2>
+      <ul>
+        <li>View profile and update account details.</li>
+        <li>Change password (only when the account uses a BSAFE portal password; Google or Microsoft sign-in hides that section and explains external password management).</li>
+        <li>Review licenses and active machine associations.</li>
+        <li>Manage linked identities where enabled.</li>
+        <li><strong>fleet manager (removed) connection:</strong> create a Manager connection pair from <strong>My account -> fleet manager (removed) connection</strong>. Copy the <code>bsapp_...</code> manager app ID and one-time <code>bsm_...</code> manager key into your on-prem Manager <strong>Settings</strong> page. You can revoke any pair from the table when a Manager is retired. You can rename a connection from the account page.</li>
+        <li><strong>Subscription &amp; billing (Stripe):</strong> after you buy a <strong>monthly subscription</strong> with a card, a <strong>Subscription &amp; billing</strong> section may appear on My Account. Use <strong>Manage subscription &amp; payment methods</strong> to open Stripe&apos;s customer portal (update card, invoices, cancel). It only shows when the site has stored a Stripe customer id for your account.</li>
+        <li><strong>Alerts:</strong> an alerts icon (bell) in the nav shows unread count. Click it or go to <code>/alerts</code> to view: licenses nearing renewal, payment failures, login/account security events, and site maintenance notices. Mark alerts as read when done.</li>
+        <li><strong>Recovery / WinPE:</strong> see the portal <strong>Documentation</strong> page (Licensing section) and product docs for restore without a separate token file, the BSAFE Recovery build, and <code>--recovery-mode</code>.</li>
+      </ul>
+      <figure class="doc-screenshot">
+        <img src="images/portal-account-overview.png" alt="Portal account overview" loading="lazy">
+        <figcaption>Account overview (<code>portal-account-overview.png</code>).</figcaption>
+      </figure>
+      <figure class="doc-screenshot">
+        <img src="images/portal-manager-connection.png" alt="Portal fleet manager (removed) connection" loading="lazy">
+        <figcaption><strong>fleet manager (removed) connection</strong> (<code>portal-manager-connection.png</code>; blur secrets).</figcaption>
+      </figure>
+
+      <h2>Licenses and machines for users</h2>
+      <ul>
+        <li>Each license has seat limits and machine activations.</li>
+        <li>If activation fails with seat limit reached, old machine activations may need cleanup.</li>
+        <li>Use admin/support process if you cannot self-resolve seat allocation.</li>
+      </ul>
+
+      <h2>Checkout basics</h2>
+      <ul>
+        <li>Free plans can provision immediately.</li>
+        <li>Paid plans: choose <strong>Subscription (monthly)</strong> or <strong>Perpetual (one-time)</strong>. Subscriptions bill automatically via Stripe (card). Perpetual may use Stripe or PayPal where enabled.</li>
+        <li>Pricing is in <strong>USD</strong> on the store.</li>
+        <li>If payment providers are not configured, your org may use manual provisioning.</li>
+      </ul>
+      <figure class="doc-screenshot">
+        <img src="images/portal-store.png" alt="Portal store" loading="lazy">
+        <figcaption>Store (<code>portal-store.png</code>).</figcaption>
+      </figure>
+
+      <h2>User-side security tips</h2>
+      <ul>
+        <li>Use strong unique passwords.</li>
+        <li>Enable MFA if available.</li>
+        <li>Do not share codes or tokens.</li>
+        <li>Sign out on shared machines.</li>
+      </ul>
+
+      <h2>Alerts: what to watch for</h2>
+      <p>Check the Alerts page (<code>/alerts</code>) or the bell icon in the nav when you log in. You may see:</p>
+      <ul>
+        <li><strong>Renewal:</strong> a license is expiring within 30 days. Renew or contact support.</li>
+        <li><strong>Payment failed:</strong> a card or payment attempt failed. If you have <strong>Subscription &amp; billing</strong> on My Account, open it to update your card in Stripe; otherwise use support.</li>
+        <li><strong>Security:</strong> login or account attack detected. If it was not you, change your password and enable MFA.</li>
+        <li><strong>Maintenance:</strong> planned downtime or site notices from the operator.</li>
+      </ul>
+      <figure class="doc-screenshot">
+        <img src="images/portal-alerts.png" alt="Portal alerts" loading="lazy">
+        <figcaption>Alerts (<code>portal-alerts.png</code>).</figcaption>
+      </figure>
+
+      <h2>When to contact support</h2>
+      <ul>
+        <li>Repeated verification code failures.</li>
+        <li>Persistent seat-limit conflicts.</li>
+        <li>Payment completed but no license visible.</li>
+        <li>Payment failed alert but you believe payment succeeded.</li>
+        <li>Account locked out or email change cannot be verified.</li>
+      </ul>
+      <p>Signed-in members can use the <strong>Support</strong> page (<code>/support</code>) to send a message. Enter a subject and body; the message is emailed to the configured support address. Limited to 5 messages per hour. If you are rate-limited on login or password reset, contact support through another channel (e.g. email) so an admin can unblock you.</p>
+      <figure class="doc-screenshot">
+        <img src="images/portal-support.png" alt="Portal support form" loading="lazy">
+        <figcaption>Support (<code>portal-support.png</code>).</figcaption>
+      </figure>
+      <div class="callout callout-important">
+        <div class="callout-title">Important</div>
+        <p>For billing issues, include order timestamp and account email to speed up verification.</p>
+      </div>
+
+      <h2>Next steps</h2>
+      <ul>
+        <li>Downloads: capture <code>portal-downloads.png</code> and see <a href="USER_GETTING_STARTED.html">Getting started</a> for install.</li>
+        <li>BSAFE Agent licensing: <a href="USER_LOCAL_APP_LICENSING.html"><code>USER_LOCAL_APP_LICENSING.html</code></a></li>
+        <li>Activation and connection troubleshooting: <a href="USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html"><code>USER_TROUBLESHOOTING_ACTIVATION_CONNECTION.html</code></a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

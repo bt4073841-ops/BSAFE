@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package
+    xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+    xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+    xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+    xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+    xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+    xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+    xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+    IgnorableNamespaces="uap uap10 desktop4 desktop5 com rescap">
+  <Identity
+      Name="BSAFE.LiveGuard.Shell"
+      Publisher="CN=BSAFE LiveGuard Shell Publisher"
+      Version="1.0.3.0"
+      ProcessorArchitecture="neutral" />
+  <Properties>
+    <DisplayName>BSAFE LiveGuard Shell</DisplayName>
+    <PublisherDisplayName>BSAFE</PublisherDisplayName>
+    <Logo>Assets\Logo.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+  </Capabilities>
+  <Applications>
+    <Application
+        Id="LiveGuardShellApp"
+        Executable="bsafe_liveguard.exe"
+        uap10:RuntimeBehavior="win32App"
+        uap10:TrustLevel="mediumIL">
+      <uap:VisualElements
+          AppListEntry="none"
+          DisplayName="BSAFE LiveGuard"
+          Description="BSAFE LiveGuard crash-copy settings"
+          Square150x150Logo="Assets\Logo.png"
+          Square44x44Logo="Assets\Logo.png"
+          BackgroundColor="transparent" />
+      <Extensions>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="BSAFE LiveGuard Shell">
+              <com:Class
+                  Id="7E4F8A21-3C5B-4D9E-A1F2-8B6C0D5E4F3A"
+                  Path="bsafe_shell.dll"
+                  ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop5:ItemType Type="*">
+              <desktop5:Verb Id="0000BsafeLiveGuard" Clsid="7E4F8A21-3C5B-4D9E-A1F2-8B6C0D5E4F3A" />
+            </desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

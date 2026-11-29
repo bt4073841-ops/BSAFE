@@ -1,0 +1,5 @@
+[org/gnome/epiphany]
+ask-for-default=false
+
+[org/gnome/Epiphany]
+ask-for-default=false

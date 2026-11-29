@@ -1,0 +1,439 @@
+#!/bin/sh
+# Started from /etc/xdg/openbox/autostart so the recovery UI runs even when ~/.xsession
+# is only "exec openbox-session".
+#
+# Goal: fullscreen undecorated recovery kiosk, no browser URL bar, no toolbar,
+# and no F11 / Ctrl+L escape. Kiosk preference order:
+#
+#   1. bsafe-kiosk-shell - Python + GTK3 + WebKit2GTK, zero chrome, fullscreen.
+#   2. chromium          - --app --kiosk --start-fullscreen.
+#   3. firefox           - --kiosk profile (real .deb only; Ubuntu snap stub is skipped).
+#   4. epiphany          - last resort; Openbox forces fullscreen.
+#
+# Openbox rc.xml matches the window class and applies decor=no, fullscreen=yes.
+# Capture-float stays a small decorated window.
+# Keep explicit checks and logs for fallible operations instead of blanket
+# fail-fast; `set -u` still catches typos/unset variables in this script.
+set -u
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export DISPLAY="${DISPLAY:-:0}"
+
+# Chromium / WebKit expect a writable runtime dir; keep a fallback when logind has not set one yet.
+_uid="$(id -u)"
+if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -w "${XDG_RUNTIME_DIR:-}" ] 2>/dev/null; then
+  export XDG_RUNTIME_DIR="/tmp/bsafe-runtime-${_uid:-0}"
+fi
+mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null
+chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+
+# Second Openbox autostart invocation (some hosts) must not spawn a second browser / wmctrl loop.
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$XDG_RUNTIME_DIR/bsafe-openbox-autostart.lock"
+  if ! flock -n 9; then
+    {
+      date -Is 2>/dev/null || date
+      echo "bsafe-openbox-autostart: duplicate autostart skipped (lock held)."
+    } >>/tmp/bsafe-openbox.log 2>/dev/null || true
+    exit 0
+  fi
+fi
+
+export GDK_BACKEND=x11
+# Firefox otherwise draws its own grey GTK title bar (CSD); Openbox Bsafe theme then never applies.
+export MOZ_GTK_TITLEBAR_DECORATION=system
+export WEBKIT_DISABLE_DMABUF_RENDERER=1
+export GSK_RENDERER=cairo
+export LIBGL_ALWAYS_SOFTWARE=1
+export GTK_THEME=Adwaita:dark
+# WebKitGTK / Epiphany / cog: bubblewrap + dbus-proxy need user namespaces or sandbox disabled
+# (QEMU, hardening). Keep this off for the live image so the kiosk always paints.
+export WEBKIT_FORCE_SANDBOX=0
+export WEBKIT_DISABLE_SANDBOX=1
+# Avoid xdg-desktop-portal path that can spawn extra bwrap-wrapped helpers on minimal live X11.
+export GTK_USE_PORTAL=0
+
+{
+  date -Is 2>/dev/null || date
+  echo "bsafe-openbox-autostart: DISPLAY=$DISPLAY XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+  echo "bsafe-openbox-autostart: fullscreen kiosk (no PE window geometry)"
+} >>/tmp/bsafe-openbox.log 2>/dev/null || true
+
+# Pointers and power key: browser/LightDM can register logind inhibitors after the kiosk starts.
+bsafe_post_kiosk_fixup() {
+  [ -x /usr/local/sbin/bsafe-touchpad-enable ] && bsafe-touchpad-enable
+  if [ -x /usr/local/sbin/bsafe-apply-logind-powerkey ]; then
+    sudo /usr/local/sbin/bsafe-apply-logind-powerkey 2>/dev/null \
+      || /usr/local/sbin/bsafe-apply-logind-powerkey 2>/dev/null \
+      || true
+  fi
+}
+if [ -x /usr/local/sbin/bsafe-touchpad-enable ]; then
+  (
+    sleep 2
+    bsafe_post_kiosk_fixup
+    sleep 5
+    bsafe_post_kiosk_fixup
+    sleep 15
+    bsafe_post_kiosk_fixup
+  ) >>/tmp/bsafe-openbox.log 2>&1 &
+fi
+
+# Open the main recovery UI. Boot lines run on the Linux console during systemd startup;
+# LightDM waits for /api/health so a separate /boot-splash browser page is redundant.
+BOOT_URL="http://127.0.0.1:8765/"
+
+# Firefox fallback: dedicated profile + userChrome hides toolbars (plain -kiosk still shows UI on some builds).
+bsafe_prepare_firefox_kiosk_profile() {
+  FF_PROFILE="${HOME}/.bsafe-firefox-kiosk"
+  mkdir -p "$FF_PROFILE/chrome" 2>/dev/null || true
+  umask 077
+  cat >"$FF_PROFILE/user.js" <<'FFUSER'
+user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
+user_pref("browser.sessionstore.resume_session_once", false);
+user_pref("browser.startup.page", 0);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("browser.tabs.warnOnClose", false);
+user_pref("browser.warnOnQuit", false);
+user_pref("datareporting.policy.dataSubmissionEnabled", false);
+user_pref("browser.aboutwelcome.enabled", false);
+FFUSER
+  cat >"$FF_PROFILE/chrome/userChrome.css" <<'FFCSS'
+/* BSAFE recovery kiosk: hide everything except content area. */
+#navigator-toolbox,
+#titlebar,
+#TabsToolbar,
+#PersonalToolbar,
+#nav-bar,
+menubar {
+  visibility: collapse !important;
+  max-height: 0 !important;
+  height: 0 !important;
+  overflow: hidden !important;
+}
+FFCSS
+  umask 022
+}
+
+# Chromium often needs an explicit sandbox opt-out on minimal live X11 (QEMU, odd namespaces); set
+# BSAFE_CHROMIUM_ALLOW_SANDBOX=1 in the live environment to keep the stock sandbox instead.
+CHROMIUM_SANDBOX_FLAGS=""
+if [ "${BSAFE_CHROMIUM_ALLOW_SANDBOX:-0}" != "1" ]; then
+  CHROMIUM_SANDBOX_FLAGS="--no-sandbox --disable-setuid-sandbox"
+fi
+# Generic system browser launchers can reintroduce URL bars/chrome. Keep them
+# disabled by default; allow only when explicitly opted in.
+BSAFE_ALLOW_GENERIC_BROWSER_FALLBACK="${BSAFE_ALLOW_GENERIC_BROWSER_FALLBACK:-0}"
+
+# If the browser exits immediately, plain "wait" returns and dbus-run-session ends; keep this process up.
+sleep infinity &
+BSAFE_KEEPALIVE=$!
+
+# Paint a branded root background immediately, even if browser launch fails.
+# bsafe-x-session-setup already painted the splash before openbox started, so
+# this is belt-and-braces in case that script was skipped.
+if command -v feh >/dev/null 2>&1 && [ -f /usr/share/bsafe-recovery/splash.png ]; then
+  feh --bg-fill /usr/share/bsafe-recovery/splash.png >/dev/null 2>&1 || xsetroot -solid '#101224' 2>/dev/null || true
+else
+  xsetroot -solid '#101224' 2>/dev/null || true
+fi
+# Plymouth should already be quit by bsafe-x-session-setup after it paints the
+# X root splash. Only re-quit if that setup script was skipped or failed.
+if command -v plymouth >/dev/null 2>&1 && plymouth --ping >/dev/null 2>&1; then
+  plymouth quit --retain-splash 2>/dev/null || plymouth quit 2>/dev/null || true
+fi
+
+# Epiphany: suppress "Set as Default Browser?" (schema name varies slightly by distro).
+if command -v gsettings >/dev/null 2>&1; then
+  for _s in org.gnome.Epiphany org.gnome.epiphany; do
+    gsettings set "${_s}" ask-for-default false 2>/dev/null && break
+  done
+fi
+
+# Epiphany migrator queries org.freedesktop.secrets; gnome-keyring (if installed) keeps that off the logs.
+if command -v gnome-keyring-daemon >/dev/null 2>&1 && [ -z "${GNOME_KEYRING_CONTROL:-}" ]; then
+  eval "$(gnome-keyring-daemon --start --components=secrets 2>/dev/null)" || true
+  export GNOME_KEYRING_CONTROL SSH_AUTH_SOCK 2>/dev/null || true
+fi
+
+# lightdm.service runs bsafe-wait-recovery-web.sh first, but that script exits 0 even on timeout, so
+# the web server can still be late under slow TCG. Poll briefly for _health_ok (diagnostics / xmessage
+# text only); we always open BOOT_URL next (main page shows a short overlay until /api/health).
+i=0
+_health_ok=0
+while [ "$i" -lt 40 ]; do
+  if wget -qO- http://127.0.0.1:8765/api/health >/dev/null 2>&1; then
+    _health_ok=1
+    break
+  fi
+  i=$((i + 1))
+  sleep 0.25
+done
+if [ "$_health_ok" != 1 ]; then
+  echo "bsafe-openbox-autostart: NOTE: /api/health not up within ~10s; opening browser anyway (BOOT_URL will wait)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
+fi
+
+# Force kiosk to desktop 1 only in case Openbox rc.xml was not applied yet.
+if command -v wmctrl >/dev/null 2>&1; then
+  wmctrl -n 1 2>/dev/null || true
+  wmctrl -s 0 2>/dev/null || true
+fi
+
+browser_running() {
+  pgrep -u "$_uid" -f 'bsafe-kiosk-shell|chromium|chromium-browser|epiphany|firefox|google-chrome|WebKitWebProcess' >/dev/null 2>&1
+}
+browser_window_visible() {
+  # Require a mapped window from one of the kiosk browsers. If wmctrl is not
+  # available, fall back to process presence so we do not falsely fail launch.
+  if ! command -v wmctrl >/dev/null 2>&1; then
+    browser_running
+    return $?
+  fi
+  wmctrl -l 2>/dev/null | grep -qiE 'BSAFE|bsafe-kiosk|Chromium|Google Chrome|Epiphany|GNOME Web|Firefox|127\.0\.0\.1'
+}
+kill_browser_family() {
+  pkill -u "$_uid" -f 'bsafe-kiosk-shell|chromium|chromium-browser|epiphany|firefox|google-chrome|WebKitWebProcess' >/dev/null 2>&1 || true
+}
+mark_launch_or_reset() {
+  _name="$1"
+  sleep 8
+  if browser_running; then
+    # Under TCG emulation first paint can be slow, but a process-only check can
+    # false-positive when no browser window appears. Wait for a real window.
+    _w=0
+    while [ "$_w" -lt 100 ]; do
+      if browser_window_visible; then
+        return 0
+      fi
+      _w=$((_w + 1))
+      sleep 0.25
+    done
+  fi
+  _launched=0
+  kill_browser_family
+  echo "bsafe-openbox-autostart: ${_name} did not present a window after timeout; trying next browser fallback." >>/tmp/bsafe-openbox.log 2>/dev/null || true
+  return 1
+}
+# Ubuntu transitional packages: shell stubs that require snapd (not on this live image).
+is_snap_chromium_stub() {
+  _p="$1"
+  [ -n "$_p" ] && [ -f "$_p" ] && grep -qiE '/snap/bin/chromium|snap install chromium|the chromium snap|chromium snap' "$_p" 2>/dev/null
+}
+is_snap_firefox_stub() {
+  _p="$1"
+  [ -n "$_p" ] && [ -f "$_p" ] && grep -qiE '/snap/bin/firefox|snap install firefox|firefox snap|mozilla firefox.*snap' "$_p" 2>/dev/null
+}
+
+_launched=0
+
+# Primary kiosk: bsafe-kiosk-shell (Python + GTK3 + WebKit2GTK). Renders the
+# recovery web UI fullscreen with no URL bar, no toolbar, no title bar,
+# no dev tools, and no F11 escape. WM_CLASS = "bsafe-kiosk".
+if [ "$_launched" = 0 ] && command -v bsafe-kiosk-shell >/dev/null 2>&1; then
+  BSAFE_KIOSK_URL="$BOOT_URL" \
+    bsafe-kiosk-shell >>/tmp/bsafe-kiosk.log 2>&1 &
+  _launched=1
+  mark_launch_or_reset "bsafe-kiosk-shell"
+fi
+
+if [ "$_launched" = 0 ] && command -v chromium >/dev/null 2>&1; then
+  _cp="$(command -v chromium 2>/dev/null || true)"
+  if is_snap_chromium_stub "$_cp"; then
+    echo "bsafe-openbox-autostart: skipping chromium snap wrapper ($_cp)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
+  else
+    chromium \
+      --app="$BOOT_URL" \
+      --kiosk \
+      --start-fullscreen \
+      $CHROMIUM_SANDBOX_FLAGS \
+      --no-first-run \
+      --no-default-browser-check \
+      --disable-infobars \
+      --disable-session-crashed-bubble \
+      --hide-crash-restore-bubble \
+      --disable-pinch \
+      --disable-extensions \
+      --disable-sync \
+      --disable-default-apps \
+      --disable-background-networking \
+      --disable-features=TranslateUI,InfiniteSessionRestore \
+      --disable-dev-shm-usage \
+      --password-store=basic \
+      --disable-gpu \
+      --disable-accelerated-video-decode \
+      ${CHROMIUM_EXTRA_FLAGS:-} >>/tmp/bsafe-chromium.log 2>&1 &
+    _launched=1
+    mark_launch_or_reset "chromium"
+  fi
+fi
+if [ "$_launched" = 0 ] && command -v chromium-browser >/dev/null 2>&1; then
+  _cpb="$(command -v chromium-browser 2>/dev/null || true)"
+  if is_snap_chromium_stub "$_cpb"; then
+    echo "bsafe-openbox-autostart: skipping chromium-browser snap wrapper ($_cpb)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
+  else
+    chromium-browser \
+      --app="$BOOT_URL" \
+      --kiosk \
+      --start-fullscreen \
+      $CHROMIUM_SANDBOX_FLAGS \
+      --no-first-run \
+      --no-default-browser-check \
+      --disable-infobars \
+      --disable-session-crashed-bubble \
+      --hide-crash-restore-bubble \
+      --disable-pinch \
+      --disable-extensions \
+      --disable-sync \
+      --disable-default-apps \
+      --disable-background-networking \
+      --disable-features=TranslateUI,InfiniteSessionRestore \
+      --disable-dev-shm-usage \
+      --password-store=basic \
+      --disable-gpu \
+      --disable-accelerated-video-decode \
+      ${CHROMIUM_EXTRA_FLAGS:-} >>/tmp/bsafe-chromium.log 2>&1 &
+    _launched=1
+    mark_launch_or_reset "chromium-browser"
+  fi
+fi
+# Real .deb Firefox before Epiphany: GNOME Web always shows URL/tabs.
+if [ "$_launched" = 0 ] && command -v firefox >/dev/null 2>&1; then
+  _ff="$(command -v firefox 2>/dev/null || true)"
+  if is_snap_firefox_stub "$_ff"; then
+    echo "bsafe-openbox-autostart: skipping firefox snap wrapper ($_ff)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
+  else
+    bsafe_prepare_firefox_kiosk_profile
+    firefox --kiosk --new-instance --profile "${HOME}/.bsafe-firefox-kiosk" \
+      "$BOOT_URL" >>/tmp/bsafe-firefox.log 2>&1 &
+    _launched=1
+    mark_launch_or_reset "firefox"
+  fi
+fi
+if [ "$_launched" = 0 ]; then
+  for _epy in epiphany epiphany-browser; do
+    if command -v "$_epy" >/dev/null 2>&1; then
+      # WebKit sandbox + DMABUF often yields a blank window under minimal X11.
+      # Avoid --application-mode + org.gnome.Epiphany.WebApp_* profiles on live images: Epiphany then
+      # expects a portal-registered .desktop under ~/.local/share/xdg-desktop-portal/applications/
+      # and aborts with "Required desktop file ... not available" / Epiphany#713-style errors.
+      _EPH_PROFILE="${HOME}/.config/epiphany-bsafe-recovery"
+      mkdir -p "$_EPH_PROFILE"
+      "$_epy" --profile="$_EPH_PROFILE" "$BOOT_URL" >>/tmp/bsafe-epiphany.log 2>&1 &
+      _launched=1
+      mark_launch_or_reset "$_epy" || true
+      [ "$_launched" = 1 ] || continue
+      break
+    fi
+  done
+fi
+if [ "$_launched" = 0 ] && command -v google-chrome >/dev/null 2>&1; then
+  google-chrome \
+    --app="$BOOT_URL" \
+    --kiosk \
+    --start-fullscreen \
+    $CHROMIUM_SANDBOX_FLAGS \
+    --no-first-run \
+    --disable-infobars \
+    --disable-extensions \
+    --disable-sync \
+    --disable-default-apps \
+    --disable-background-networking \
+    --disable-features=TranslateUI,InfiniteSessionRestore \
+    --disable-dev-shm-usage \
+    --disable-gpu \
+    ${CHROMIUM_EXTRA_FLAGS:-} >>/tmp/bsafe-chromium.log 2>&1 &
+  _launched=1
+  mark_launch_or_reset "google-chrome"
+fi
+if [ "$_launched" = 0 ] && [ "$BSAFE_ALLOW_GENERIC_BROWSER_FALLBACK" = "1" ] && command -v x-www-browser >/dev/null 2>&1; then
+  x-www-browser "$BOOT_URL" >>/tmp/bsafe-chromium.log 2>&1 &
+  _launched=1
+  mark_launch_or_reset "x-www-browser"
+fi
+if [ "$_launched" = 0 ] && [ "$BSAFE_ALLOW_GENERIC_BROWSER_FALLBACK" = "1" ] && command -v sensible-browser >/dev/null 2>&1; then
+  sensible-browser "$BOOT_URL" >>/tmp/bsafe-chromium.log 2>&1 &
+  _launched=1
+  mark_launch_or_reset "sensible-browser"
+fi
+if [ "$_launched" = 0 ] && [ "$BSAFE_ALLOW_GENERIC_BROWSER_FALLBACK" != "1" ]; then
+  echo "bsafe-openbox-autostart: generic browser fallback disabled (set BSAFE_ALLOW_GENERIC_BROWSER_FALLBACK=1 to enable)." >>/tmp/bsafe-openbox.log 2>/dev/null || true
+fi
+
+# Re-apply pointer + logind policy once the browser process exists (common inhibitor source).
+if [ "$_launched" = 1 ]; then
+  bsafe_post_kiosk_fixup >>/tmp/bsafe-openbox.log 2>&1 || true
+fi
+
+# Always-on-top USB screenshot control (separate window; works when recovery UI has a dialog open).
+if [ "$_launched" = 1 ] && command -v bsafe-capture-float >/dev/null 2>&1; then
+  export DISPLAY="${DISPLAY:-:0}"
+  bsafe-capture-float >>/tmp/bsafe-capture-float.log 2>&1 &
+fi
+
+# Cover the kiosk only while it is still tiny (boot race). Do not keep sending
+# fullscreen/maximize every second: that steals GTK/WebKit keyboard focus so
+# the CLI and Wi-Fi password fields look selected but never accept keys.
+# Match the kiosk title/class only; "BSAFE capture" is the screenshot float.
+if [ "$_launched" = 1 ] && command -v wmctrl >/dev/null 2>&1; then
+  (
+    _sw=1280
+    _sh=800
+    if command -v xdpyinfo >/dev/null 2>&1; then
+      _line=$(xdpyinfo 2>/dev/null | awk '/dimensions:/ {print $2; exit}')
+      case "$_line" in
+        *x*)
+          _sw=${_line%x*}
+          _sh=${_line#*x}
+          ;;
+      esac
+    fi
+    _kiosk_wid() {
+      wmctrl -lx 2>/dev/null | grep -iE 'bsafe-kiosk|BSAFEKiosk' | grep -viE 'capture' | head -1 | awk '{print $1}'
+    }
+    _loops=0
+    while [ "$_loops" -lt 25 ]; do
+      _wid=$(_kiosk_wid || true)
+      if [ -z "$_wid" ]; then
+        _wid=$(wmctrl -l 2>/dev/null | grep -iE 'BSAFE Recovery|bsafe-kiosk|127\.0\.0\.1' | grep -viE 'capture' | head -1 | awk '{print $1}' || true)
+      fi
+      if [ -n "$_wid" ]; then
+        _geom=$(wmctrl -lG 2>/dev/null | awk -v w="$_wid" '$1==w {print $5" "$6; exit}')
+        _cw=0
+        _ch=0
+        if [ -n "$_geom" ]; then
+          set -- $_geom
+          _cw=$1
+          _ch=$2
+        fi
+        if [ "${_cw:-0}" -lt 400 ] || [ "${_ch:-0}" -lt 300 ]; then
+          wmctrl -i -r "$_wid" -e "0,0,0,${_sw},${_sh}" 2>/dev/null || true
+          wmctrl -i -r "$_wid" -b add,maximized_vert,maximized_horz,fullscreen 2>/dev/null || true
+        fi
+      fi
+      if ! browser_running; then
+        break
+      fi
+      _loops=$((_loops + 1))
+      sleep 0.35
+    done
+  ) &
+fi
+
+if [ "$_launched" = 0 ]; then
+  xsetroot -solid '#4a2020' 2>/dev/null || true
+  if command -v xterm >/dev/null 2>&1 && command -v bsafe-recovery-menu >/dev/null 2>&1; then
+    if [ "$_health_ok" = 1 ]; then
+      xterm -fullscreen -bg '#000000' -fg white -T 'BSAFE Recovery' -e bsafe-recovery-menu 2>/dev/null &
+    else
+      xterm -fullscreen -bg '#000000' -fg white -T 'BSAFE Recovery diagnostics' \
+        -e sh -lc 'echo "BSAFE: web service did not come up."; echo; echo "Check:"; echo "  systemctl status bsafe-recovery-web.service"; echo "  journalctl -u bsafe-recovery-web.service -b --no-pager | tail -80"; echo "  cat /tmp/bsafe-openbox.log"; echo; echo "Press Enter for shell."; read _; exec sh' 2>/dev/null &
+    fi
+  fi
+  if [ "$_health_ok" = 1 ]; then
+    xmessage -center "BSAFE: no web browser found. Alt+F1: shell. Run: bsafe-recovery-menu" 2>/dev/null &
+  else
+    xmessage -center "BSAFE: web service is not responding. Alt+F1: shell. Check bsafe-recovery-web.service logs." 2>/dev/null &
+  fi
+fi
+
+wait "$BSAFE_KEEPALIVE"

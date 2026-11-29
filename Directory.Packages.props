@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Audit W10.6 / 3.7 P2: NuGet central package management.
+
+  Why: previously each csproj/wixproj declared its own version for
+  shared NuGet packages. xunit was 2.9.2 in two places, the test SDK was
+  17.11.1 in two places, the WiX extensions were 5.0.2 in three places,
+  and a Dependabot bump for any of them touched two or three files. With
+  central package management, the version lives here once; the
+  individual project files only say `<PackageReference Include="Foo" />`
+  and pick up `<PackageVersion ... />` from this file.
+
+  Why this matters beyond tidiness:
+    * Dependabot can now rebump xunit (or any other shared dep) by
+      editing one line, instead of opening three near-identical PRs that
+      sometimes silently miss a project.
+    * ICE-style "WiX UI 5.0.1, WiX Util 5.0.2" version skew (the audit's
+      3.6 P2 finding) cannot happen by accident anymore; the version is
+      typed once.
+    * `dotnet list package` (vulnerable / outdated views) produces one
+      row per package, not three, so the security-update review surface
+      is smaller.
+
+  Note on WiX (.wixproj):
+    WiX projects use the same NuGet machinery as csproj. They participate
+    in central package management without any extra ceremony as long as
+    the wixproj's `<PackageReference>` items drop the `Version=`
+    attribute, which they now do.
+-->
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- We DO want a build error if a project tries to set its own
+         version; that defeats the point of centralisation. -->
+    <CentralPackageVersionOverrideEnabled>false</CentralPackageVersionOverrideEnabled>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- C# test stack. Bumped by Dependabot (.github/dependabot.yml).
+         Microsoft.NET.Test.Sdk and the xunit pair must move together;
+         xunit.runner.visualstudio in particular is sensitive to
+         Microsoft.NET.Test.Sdk's testhost contract. -->
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageVersion Include="xunit" Version="2.9.2" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <PackageVersion Include="Xunit.SkippableFact" Version="1.5.23" />
+
+    <!-- Runtime libs used by the WPF agent UI. -->
+    <PackageVersion Include="System.Management" Version="8.0.0" />
+
+    <!-- WiX extensions used by every installer. Audit 3.6 P2 noted that
+         keeping these two in lockstep is the difference between a clean
+         install and a UI extension that asks for a Util custom action
+         that does not exist. -->
+    <PackageVersion Include="WixToolset.UI.wixext" Version="5.0.2" />
+    <PackageVersion Include="WixToolset.Util.wixext" Version="5.0.2" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,59 @@
+; Copyright (C) BSAFE Software
+;
+; BSAFE LiveGuard minifilter. Activity-monitor altitude: notify on save,
+; do not modify I/O. Unsigned builds need test signing to load.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = "ActivityMonitor"
+ClassGuid   = {b86dff51-a31e-4bac-b3cf-e8cfe75c9fc2}
+Provider    = %Bsafe%
+DriverVer   = 09/06/2026,10.0.0.1
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[DefaultInstall.ntamd64]
+CopyFiles = MiniFilter.DriverFiles
+
+[DefaultInstall.ntamd64.Services]
+AddService = bsafe_liveguard,,MiniFilter.Service
+
+[DefaultUninstall.ntamd64]
+DelFiles = MiniFilter.DriverFiles
+
+[DefaultUninstall.ntamd64.Services]
+DelService = bsafe_liveguard,0x200
+
+[MiniFilter.Service]
+DisplayName    = %ServiceName%
+Description    = %ServiceDesc%
+ServiceType    = 2
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\bsafe_liveguard.sys
+LoadOrderGroup = "FSFilter Activity Monitor"
+AddReg         = MiniFilter.AddReg
+
+[MiniFilter.AddReg]
+HKR,"Instances","DefaultInstance",0x00000000,%InstanceName%
+HKR,"Instances\"%InstanceName%,"Altitude",0x00000000,%Altitude%
+HKR,"Instances\"%InstanceName%,"Flags",0x00010001,0x0
+
+[MiniFilter.DriverFiles]
+bsafe_liveguard.sys
+
+[SourceDisksFiles]
+bsafe_liveguard.sys = 1
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[Strings]
+Bsafe       = "BSAFE"
+ServiceName = "BSAFE LiveGuard"
+ServiceDesc = "Notifies BSAFE when a LiveGuard-tracked file is saved."
+InstanceName = "BSAFE LiveGuard Instance"
+Altitude    = "385010"
+DiskName    = "BSAFE LiveGuard"

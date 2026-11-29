@@ -1,0 +1,11 @@
+// BSAFE recovery live: allow shutdown/reboot and logind power-key handling for the kiosk user.
+// Narrow rules caused the ACPI power button to fall through to LightDM (session end / "logout").
+polkit.addRule(function (action, subject) {
+    if (action.id.indexOf("org.freedesktop.login1.") !== 0) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    if (subject.user === "user" || subject.user === "root") {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

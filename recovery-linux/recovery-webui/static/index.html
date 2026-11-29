@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <!-- When the recovery image sets BSAFE_RECOVERY_WEB_SECRET, inject matching token:
+       <meta name="bsafe-recovery-api-token" content="(same value)" /> or window.__BSAFE_RECOVERY_WEB_TOKEN before app.js. -->
+  <meta name="application-name" content="BSAFE Recovery" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#101224" />
+  <title>BSAFE Recovery</title>
+  <!-- First paint before style.css: match WinPE / Manager navy (bsafe_ui #101224). -->
+  <style>
+    html { height: 100%; background: #101224; }
+    body {
+      margin: 0;
+      min-height: 100%;
+      background:
+        radial-gradient(1200px 600px at 20% -10%, rgba(37,99,235,.16), transparent 60%),
+        radial-gradient(900px 500px at 90% 10%, rgba(22,163,74,.10), transparent 60%),
+        linear-gradient(rgba(11,15,25,.82), rgba(11,15,25,.94));
+      color: #e8edf5;
+      font-family: "Segoe UI", system-ui, sans-serif;
+    }
+  </style>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div id="bsafe-startup-overlay" class="startup-overlay" aria-busy="true" aria-label="Starting recovery">
+    <div class="startup-overlay__panel">
+      <img class="startup-overlay__banner" src="/static/branding/bsafe-banner-dark.png" width="1200" height="160" alt="BSAFE" decoding="async" />
+      <div class="startup-overlay__spinner" aria-hidden="true"></div>
+      <p class="startup-overlay__hint">Connecting…</p>
+    </div>
+  </div>
+  <header class="top">
+    <div class="brand">
+      <img class="brand-shield" src="/static/branding/bsafe-shield.png" width="44" height="44" alt="" decoding="async" />
+      <div class="brand-text">
+        <span class="logo">BSAFE</span>
+        <span class="sub">Recovery</span>
+      </div>
+    </div>
+    <nav class="tabs" id="tabs"></nav>
+    <div class="power">
+      <button type="button" class="btn ghost" id="btn-reboot" title="Restart">Restart</button>
+      <button type="button" class="btn ghost" id="btn-off" title="Shut down">Shut down</button>
+    </div>
+  </header>
+
+  <main class="main">
+    <section id="panel-recover" class="panel hidden" aria-label="Recover">
+      <h2 class="visually-hidden">Recover</h2>
+      <div class="agent-breadcrumb-bar" aria-label="Recovery navigation">
+        <span id="recoverCrumb"><span class="bc-current">Recover</span></span>
+      </div>
+      <div class="results-region" id="recover-results" aria-live="polite"></div>
+
+      <div id="recover-view-home">
+        <h3 class="agent-landing-title">Choose Recovery Action</h3>
+        <p class="agent-landing-sub">
+          Choose what you want to recover. You will pick a backup location, choose a snapshot, then browse files or restore data.
+        </p>
+        <div class="agent-action-card-grid">
+          <div
+            class="agent-action-card"
+            role="button"
+            tabindex="0"
+            data-recover-enter="browse"
+            aria-label="Browse files"
+          >
+            <div class="agent-action-card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
+                <path d="M14 2v6h6M16 13H8M16 17H8M10 9H8" />
+              </svg>
+            </div>
+            <div class="agent-action-card-title">Browse Files</div>
+            <div class="agent-action-card-desc">
+              Open a snapshot in the Repo Browser so you can explore folders and extract files.
+            </div>
+          </div>
+          <div
+            class="agent-action-card"
+            role="button"
+            tabindex="0"
+            data-recover-enter="image"
+            aria-label="Restore to image"
+          >
+            <div class="agent-action-card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <rect x="2" y="6" width="20" height="12" rx="2" />
+                <path d="M6 10h4M6 14h8" />
+                <path d="M18 6V4a2 2 0 00-2-2h-4" />
+              </svg>
+            </div>
+            <div class="agent-action-card-title">Restore to Image</div>
+            <div class="agent-action-card-desc">
+              Save a volume snapshot to an image file, such as raw .img, VHD, or VHDX.
+            </div>
+          </div>
+          <div
+            class="agent-action-card"
+            role="button"
+            tabindex="0"
+            data-recover-enter="baremetal"
+            aria-label="Bare metal recovery"
+          >
+            <div class="agent-action-card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <rect x="2" y="3" width="20" height="14" rx="2" />
+                <path d="M8 21h8M12 17v4" />
+              </svg>
+            </div>
+            <div class="agent-action-card-title">Bare Metal Recovery</div>
+            <div class="agent-action-card-desc">
+              Restore a snapshot directly to a physical disk after you choose a target drive.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="recover-view-work" class="hidden">
+
+        <!-- STEP 1: Backup location (unified for ALL flows) -->
+        <div id="recover-step-1">
+          <div class="recover-step-head">
+            <h3 class="recover-step-title" id="recover-s1-title">Browse files</h3>
+            <button type="button" class="btn ghost small" id="recover-back-home">&#8249; Actions</button>
+          </div>
+          <!-- Crypto first so it stays above the tall file picker (operators were missing it at the footer). -->
+          <div class="recover-s1-stack">
+          <section class="recover-glass-panel recover-s1-crypto-panel" aria-labelledby="recover-s1-crypto-title">
+            <h4 id="recover-s1-crypto-title" class="recover-s1-crypto-title">Encrypted backups</h4>
+            <p class="recover-s1-crypto-note">
+              Only if backup encryption was turned on in BSAFE Agent. Leave empty for normal backups.
+            </p>
+            <label class="recover-field-label recover-s1-crypto-first-label" for="recover-repo-pw">
+              Repository decryption password (optional)
+            </label>
+            <input
+              type="text"
+              id="recover-repo-pw"
+              class="recover-field-input recover-secret-masked"
+              autocomplete="off"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              inputmode="text"
+              data-lpignore="true"
+              data-1p-ignore=""
+              data-bwignore="true"
+              placeholder="Agent passphrase if the backup is encrypted; leave empty otherwise"
+            />
+            <details class="advanced-details" style="margin-top:0.65rem">
+              <summary>Lost repo password: escrow file (recovery kit)</summary>
+              <p class="hint" style="margin:0.35rem 0 0.5rem;font-size:0.85rem">
+                Point to the offline <span class="mono-inline">.bsescrow</span> file and the <strong>recovery passphrase</strong> (envelope).
+                You can put the envelope in <strong>Escrow passphrase</strong> below, or in the repository password field above when that field is empty.
+                If you see a binding error after moving the repo, paste the credential-normalized line from <span class="mono-inline">recovery_kit.txt</span>.
+              </p>
+              <label class="recover-field-label" for="recover-escrow-file">Escrow file</label>
+              <input type="text" id="recover-escrow-file" class="recover-field-input" autocomplete="off"
+                placeholder="/path/to/repo.bsescrow" />
+              <label class="recover-field-label" for="recover-escrow-pw" style="margin-top:0.45rem">Escrow passphrase (optional if using envelope in the field above)</label>
+              <input type="text" id="recover-escrow-pw" class="recover-field-input recover-secret-masked"
+                autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text"
+                data-lpignore="true" data-1p-ignore="" data-bwignore="true" placeholder="Recovery kit passphrase" />
+              <label class="recover-field-label" for="recover-escrow-binding" style="margin-top:0.45rem">Binding path override (optional)</label>
+              <input type="text" id="recover-escrow-binding" class="recover-field-input" autocomplete="off"
+                placeholder="From recovery_kit.txt if the repo path string changed" />
+            </details>
+            <label class="inline recover-session-pw-label" style="margin-top:.55rem;align-items:flex-start;gap:.4rem;line-height:1.35;color:var(--muted)">
+              <input type="checkbox" id="recover-repo-pw-remember-session" style="margin-top:.18rem;flex-shrink:0" />
+              Remember for this tab session only (cleared when you close the tab; still avoid on shared PCs)
+            </label>
+          </section>
+          <div class="recover-glass-panel fb-panel">
+            <div class="fb-layout">
+              <aside class="fb-sidebar" id="fb-sidebar">
+                <div class="fb-sidebar__group">
+                  <h4 class="fb-sidebar__heading">Local Drives</h4>
+                  <div class="fb-sidebar__items" id="fb-local-items"></div>
+                </div>
+                <div class="fb-sidebar__group">
+                  <h4 class="fb-sidebar__heading">USB</h4>
+                  <div class="fb-sidebar__items" id="fb-usb-items"></div>
+                </div>
+                <div class="fb-sidebar__group">
+                  <h4 class="fb-sidebar__heading">Microsoft (SMB)</h4>
+                  <div class="fb-sidebar__items" id="fb-smb-items"></div>
+                  <button type="button" class="fb-sidebar__add" id="fb-smb-add">+ Connect share</button>
+                </div>
+                <div class="fb-sidebar__group">
+                  <h4 class="fb-sidebar__heading">FTP</h4>
+                  <div class="fb-sidebar__items" id="fb-ftp-items"></div>
+                  <button type="button" class="fb-sidebar__add" id="fb-ftp-add">+ Connect FTP</button>
+                </div>
+                <div class="fb-sidebar__group">
+                  <h4 class="fb-sidebar__heading">HTTP</h4>
+                  <div class="fb-sidebar__items" id="fb-http-items"></div>
+                  <button type="button" class="fb-sidebar__add" id="fb-http-add">+ Connect HTTP</button>
+                </div>
+              </aside>
+              <div class="fb-main">
+                <div class="fb-toolbar">
+                  <input type="text" id="fb-path-bar" class="recover-field-input fb-path-bar"
+                    placeholder="Path" autocomplete="off" />
+                  <button type="button" class="btn small" id="fb-go">Go</button>
+                </div>
+                <div id="fb-connect-form" class="fb-connect-form hidden">
+                  <input type="text" id="fb-connect-url" class="recover-field-input" placeholder="Address" autocomplete="off" />
+                  <input type="text" id="fb-connect-user" class="recover-field-input" placeholder="Username (optional)" autocomplete="username" />
+                  <input type="text" id="fb-connect-pass" class="recover-field-input recover-secret-masked" placeholder="Password" autocomplete="off"
+                    inputmode="text" data-lpignore="true" data-1p-ignore="" data-bwignore="true" />
+                  <div class="fb-connect-form__actions">
+                    <button type="button" class="btn primary small" id="fb-connect-go">Connect</button>
+                    <button type="button" class="btn ghost small" id="fb-connect-cancel">Cancel</button>
+                  </div>
+                </div>
+                <div id="fb-status" class="hidden" aria-live="polite"></div>
+                <div id="fb-listing" class="fb-listing" aria-live="polite"></div>
+              </div>
+            </div>
+            <div class="fb-footer">
+              <label class="recover-field-label fb-footer-first-label" for="recover-backup-path">
+                Selected backup folder or <span class="mono-inline">.bst</span> file path
+              </label>
+              <input type="text" id="recover-backup-path" class="recover-field-input recover-footer-repo-path-input"
+                  placeholder="/media/bsafe/MY_USB/Backups or path to repo root" autocomplete="off" />
+              <div class="recover-footer-btn-row">
+                <button type="button" class="btn" id="recover-btn-apply-path">Use this folder</button>
+                <button type="button" class="btn ghost small" id="recover-btn-browse-bst">Choose file…</button>
+                <button type="button" class="btn ghost small" id="recover-btn-clear-path">Clear path</button>
+              </div>
+            </div>
+          </div>
+          </div><!-- .recover-s1-stack -->
+          <div class="recover-step-foot hidden" id="recover-s1-foot">
+            <div class="recover-step-foot__inner">
+              <span class="recover-step-foot__path">
+                <span class="recover-step-foot__label">Backup:</span>
+                <span class="mono-inline" id="recover-s1-path-display"></span>
+              </span>
+              <div class="recover-wiz-nav recover-wiz-nav--inline">
+                <button type="button" class="btn ghost" id="recover-s1-nav-back">Back</button>
+                <button type="button" class="btn primary" id="recover-s1-next" disabled>Find snapshots</button>
+              </div>
+            </div>
+          </div>
+          <input
+            type="file"
+            id="recover-bst-file"
+            class="recover-bst-file-pick"
+            accept=".bst,.bse,.bsm,.bdm,.BST,.BSE,.BSM,.BDM"
+            tabindex="-1"
+            aria-hidden="true"
+          />
+        </div>
+
+        <!-- STEP 2: Linear wizard (Back / Next / Restore) with viewport-sized panes -->
+        <div id="recover-step-2" class="hidden recover-step-2-root">
+          <div class="recover-step-head">
+            <h3 class="recover-step-title" id="recover-s2-title">Snapshot</h3>
+            <button type="button" class="btn ghost small" id="recover-s2-back">&#8249; Change backup</button>
+          </div>
+          <div class="recover-path-bar">
+            <span class="recover-path-bar__label">Backup:</span>
+            <span class="recover-path-bar__val mono-inline" id="recover-s2-path"></span>
+          </div>
+
+          <div class="recover-step2-body">
+            <div id="recover-sub-snap" class="recover-wiz-page">
+              <div class="recover-wiz-page-scroll">
+          <!-- Snapshot list (auto-loaded) + picker -->
+          <div class="recover-glass-panel recover-glass-panel--snap">
+            <p class="recover-snap-title">Available snapshots</p>
+            <p class="hint" style="margin:0 0 0.65rem;font-size:0.82rem">
+              Leave <em>Use the latest snapshot</em> checked, or click a row to choose a different backup point. For file browsing, choose a volume snapshot; if you choose a disk snapshot, select one of its volumes below.
+            </p>
+            <div class="recover-snap-output" id="recover-snap-output">
+              <p style="margin:0;color:var(--muted)">Loading&#8230;</p>
+            </div>
+            <div class="recover-snap-pick">
+              <label class="inline">
+                <input type="checkbox" id="recover-use-latest" checked />
+                Use the latest snapshot
+              </label>
+              <div id="recover-manifest-row" class="recover-manifest-row hidden">
+                <label class="recover-field-label" for="recover-manifest-val">
+                  Snapshot file (type the name from the list above)
+                </label>
+                <input type="text" id="recover-manifest-val" class="recover-field-input"
+                  placeholder="hostname-2026-01-15T12-00-00Z.bsm  or  machine-disk0.bdm" />
+              </div>
+            </div>
+            <div id="recover-bdm-vol-panel" class="hidden" style="margin-top:0.85rem;padding-top:0.85rem;border-top:1px solid rgba(120,140,200,0.25)">
+              <p class="recover-field-label" style="margin-bottom:0.35rem">Volume inside this disk snapshot</p>
+              <p class="hint" style="margin:0 0 0.5rem;font-size:0.82rem">
+                Pick the volume you want to browse or extract from.
+              </p>
+              <div style="display:flex;gap:0.5rem;align-items:center;margin-bottom:0.45rem;flex-wrap:wrap">
+                <button type="button" class="btn ghost small" id="recover-bdm-vol-refresh">Refresh</button>
+                <span id="recover-bdm-vol-status" class="hint" style="margin:0"></span>
+              </div>
+              <div id="recover-bdm-vol-list" class="disk-picker" aria-live="polite"></div>
+            </div>
+          </div>
+
+          <details class="advanced-details recover-glass-panel" id="recover-s2-verify" style="margin-top:0.6rem">
+            <summary>Verify snapshot integrity</summary>
+            <label class="inline" style="margin-top:0.5rem">
+              <input type="checkbox" id="verify-quick" checked /> Quick verify
+            </label>
+            <label class="inline" style="margin-top:0.3rem">
+              <input type="checkbox" id="verify-seal" /> Check seal
+            </label>
+            <label class="recover-field-label" for="verify-pw">
+              Override repo password (optional - blank = use the password from step 1)
+            </label>
+            <input
+              type="text"
+              id="verify-pw"
+              class="recover-field-input recover-secret-masked"
+              autocomplete="off"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              inputmode="text"
+              data-lpignore="true"
+              data-1p-ignore=""
+              data-bwignore="true"
+              placeholder="Inherits from step 1"
+            />
+            <button type="button" class="btn primary" data-run="verify" style="margin-top:0.65rem">
+              Verify
+            </button>
+          </details>
+              </div>
+            </div>
+
+            <div id="recover-sub-browse-ui" class="recover-wiz-page hidden">
+              <div class="recover-wiz-page-scroll">
+          <!-- Browse action form -->
+          <div class="recover-glass-panel" id="recover-s2-browse-form">
+            <p class="recover-snap-title">Browse &amp; Extract</p>
+            <div class="recover-browse-crypto-block recover-browse-crypto-gap">
+              <p class="hint recover-browse-pw-lead" id="recover-browse-pw-reminder" style="margin:0">
+                If this repository is <strong>encrypted</strong>, fill the password below (same as under <strong>Backup location</strong>) before you tap <strong>List directory</strong>.
+                Use <strong>Back</strong> to change the snapshot or repo path.
+              </p>
+              <label class="recover-field-label recover-browse-crypto-label" for="recover-browse-repo-pw">
+                Repository decryption password (optional)
+              </label>
+              <input type="text" id="recover-browse-repo-pw" class="recover-field-input recover-secret-masked recover-browse-repo-pw-input"
+                autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text"
+                data-lpignore="true" data-1p-ignore="" data-bwignore="true" placeholder="Must match what you used on Backup location (if encrypted)" />
+            </div>
+            <div class="recover-browse-output" id="recover-browse-output" aria-live="polite"></div>
+            <label class="recover-field-label" for="browse-path">Path inside snapshot (optional)</label>
+            <input type="text" id="browse-path" class="recover-field-input"
+              placeholder="Users  or  C:\Users" />
+            <label class="inline" style="margin-top:0.4rem">
+              <input type="checkbox" id="get-best" />
+              Best-effort (zero-fill missing chunks if some are damaged)
+            </label>
+            <!-- Hidden mirror so legacy code that reads `el("get-pw").value`
+                 still works without changes; the wizard syncs this from
+                 #recover-repo-pw before any operation runs. -->
+            <input type="hidden" id="get-pw" />
+            <button type="button" class="btn primary" data-run="browse_list_dir" style="margin-top:0.7rem">
+              List directory
+            </button>
+            <details class="advanced-details" style="margin-top:0.9rem">
+              <summary>Extract a specific file</summary>
+              <p style="margin:0.4rem 0;color:var(--muted);font-size:0.85rem">
+                Uses the repository password from <strong>Backup location</strong> or from the field above, and the same best-effort setting.
+              </p>
+              <label class="recover-field-label" for="get-path">File path in snapshot</label>
+              <input type="text" id="get-path" class="recover-field-input"
+                placeholder="C:\Windows\System32\drivers\etc\hosts" />
+              <label class="recover-field-label" for="get-out">Save to (path on this PC)</label>
+              <input type="text" id="get-out" class="recover-field-input"
+                placeholder="/media/bsafe/MY_USB/hosts" />
+              <button type="button" class="btn primary" data-run="get" style="margin-top:0.65rem">
+                Extract file
+              </button>
+            </details>
+          </div>
+              </div>
+            </div>
+
+            <div id="recover-sub-restore-dest" class="recover-wiz-page hidden">
+              <div class="recover-wiz-page-scroll">
+          <!-- Restore action form (image + baremetal): destination and options -->
+          <div class="recover-glass-panel" id="recover-s2-restore-form">
+            <p class="recover-snap-title" id="recover-restore-form-title">Restore</p>
+            <p class="callout hidden" id="recover-baremetal-callout" role="note">
+              <strong>Bare metal:</strong> choose the target disk, then tick both erase confirmations before the final <strong>Restore</strong> step. Restoring to a disk erases the selected target.
+            </p>
+            <p class="callout hidden" id="recover-image-callout" role="note">
+              <strong>Restore to image:</strong> save the selected snapshot as an image file. Choose a format below, then double-check the output path before the final <strong>Restore</strong> step.
+            </p>
+            <!-- Disk picker: shown only for bare metal flow -->
+            <div id="restore-disk-picker-section" class="hidden" style="margin-bottom:0.85rem">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.4rem">
+                <span class="recover-field-label" style="margin:0">Select target disk</span>
+                <button type="button" class="btn ghost small" id="restore-disk-refresh">Refresh</button>
+              </div>
+              <p class="hint" style="margin:0 0 0.5rem;font-size:0.78rem">
+                Click a row to select the target disk. Use the size and model to make sure it is the correct device.
+              </p>
+              <div id="restore-disk-picker" class="disk-picker" aria-live="polite">
+                <p style="margin:0;color:var(--muted)">Loading disks&#8230;</p>
+              </div>
+            </div>
+            <label class="recover-field-label" for="restore-out">Output file path</label>
+            <input type="text" id="restore-out" class="recover-field-input"
+              placeholder="/mnt/backup/restored.img" />
+            <div id="restore-format-row" class="hidden" style="margin-top:0.6rem">
+              <label class="recover-field-label" for="restore-format">Image format</label>
+              <select id="restore-format" class="recover-field-input">
+                <option value="">Auto (from file extension; .vhd/.vhdx detected, else raw)</option>
+                <option value="raw">Raw (.img sector-for-sector, smallest tooling footprint)</option>
+                <option value="vhd">VHD fixed (Hyper-V Generation 1, full size on disk)</option>
+                <option value="vhd-dynamic">VHD dynamic (Hyper-V Generation 1, sparse 2 MiB blocks)</option>
+                <option value="vhdx">VHDX fixed (Hyper-V Generation 2, full size on disk)</option>
+                <option value="vhdx-dynamic">VHDX dynamic (Hyper-V Generation 2, sparse 32 MiB blocks)</option>
+              </select>
+            </div>
+            <label class="recover-field-label" for="restore-pw">
+              Override repo password (optional - blank = use the password from step 1)
+            </label>
+            <input
+              type="text"
+              id="restore-pw"
+              class="recover-field-input recover-secret-masked"
+              autocomplete="off"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              inputmode="text"
+              data-lpignore="true"
+              data-1p-ignore=""
+              data-bwignore="true"
+              placeholder="Inherits from step 1"
+            />
+            <div class="danger-zone hidden" id="restore-danger-zone" style="margin-top:0.9rem">
+              <label class="inline">
+                <input type="checkbox" id="restore-erase" />
+                Target is a whole disk (Linux device, e.g. /dev/sda)
+              </label>
+              <label class="inline" style="margin-top:0.3rem">
+                <input type="checkbox" id="restore-erase-confirm" />
+                I understand this erases the entire disk
+              </label>
+            </div>
+            <details class="advanced-details" style="margin-top:0.9rem">
+              <summary>Advanced restore options</summary>
+              <label class="recover-field-label" for="restore-out-size">Output size (e.g. 64G, blank = auto)</label>
+              <input type="text" id="restore-out-size" class="recover-field-input" />
+              <label class="recover-field-label" for="restore-extra-free">Extra free space (e.g. 512M)</label>
+              <input type="text" id="restore-extra-free" class="recover-field-input" />
+              <label class="recover-field-label" for="restore-workers">Workers (0 = default)</label>
+              <input type="number" id="restore-workers" class="recover-field-input" min="0" placeholder="0" />
+              <label class="inline" style="margin-top:0.4rem">
+                <input type="checkbox" id="restore-best" /> Best-effort (zero-fill missing chunks)
+              </label>
+              <label class="inline" style="margin-top:0.3rem">
+                <input type="checkbox" id="restore-pack-order" /> Restore pack order
+              </label>
+            </details>
+          </div>
+              </div>
+            </div>
+
+            <div id="recover-sub-restore-final" class="recover-wiz-page hidden">
+              <div class="recover-wiz-page-scroll">
+                <div class="recover-glass-panel recover-glass-panel--final">
+                  <p class="recover-snap-title" id="recover-restore-confirm-title">Confirm restore</p>
+                  <p class="hint" style="margin:0 0 0.75rem;font-size:0.82rem">
+                    Review the lines below, then click <strong>Restore</strong>. You can use <strong>Back</strong> to change the destination or snapshot.
+                  </p>
+                  <div id="recover-restore-summary" class="recover-restore-summary" aria-live="polite"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <footer class="recover-wiz-nav recover-wiz-nav--step2">
+            <button type="button" class="btn ghost" id="recover-s2-nav-back">Back</button>
+            <div class="recover-wiz-nav-primary">
+              <button type="button" class="btn primary" id="recover-s2-nav-next">Next</button>
+              <button type="button" class="btn warn hidden" id="recover-s2-nav-restore" data-run="restore">Restore</button>
+            </div>
+          </footer>
+        </div>
+
+        <!-- Hidden repo inputs: pre-filled by wizard, consumed by data-run handlers -->
+        <input type="hidden" id="list-repo" />
+        <input type="hidden" id="preview-repo" />
+        <input type="hidden" id="browse-repo" />
+        <input type="hidden" id="get-repo" />
+        <input type="hidden" id="restore-repo" />
+        <input type="hidden" id="verify-repo" />
+
+      </div>
+    </section>
+
+    <section id="panel-disks" class="panel hidden" aria-label="Disk tools">
+      <h2>Disk tools</h2>
+      <div class="row-btns">
+        <button type="button" class="btn primary" id="disks-refresh">Refresh layout</button>
+      </div>
+      <div id="disks-editor-host" class="disk-tools-host"></div>
+      <div class="results-region" id="disks-results" aria-live="polite"></div>
+    </section>
+
+    <section id="panel-network" class="panel hidden" aria-label="Network">
+      <h2>Network</h2>
+      <div class="results-region" id="network-results" aria-live="polite"></div>
+      <p class="hint">
+        Join Wi-Fi if needed, or plug in Ethernet. Wired adapters usually get an address as soon as the cable is in. Confirm the address before opening a network backup.
+      </p>
+
+      <div class="net-grid">
+        <article class="net-card">
+          <div class="net-card__head">
+            <span class="net-card__glyph" aria-hidden="true">
+              <svg viewBox="0 0 24 24" class="net-card__svg" focusable="false">
+                <path
+                  d="M8.5 16a3.5 3.5 0 017 0M5 12.5a8 8 0 0114 0M1.5 9a12 12 0 0121 0M12 20.5h.01"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </span>
+            <div>
+              <h3 class="net-card__title">Wi-Fi</h3>
+              <div class="net-chips" id="net-wifi-meta" aria-live="polite">
+                <span class="net-chip">Loading…</span>
+              </div>
+            </div>
+          </div>
+          <div id="net-wifi-list" class="net-ssid-list" role="list" aria-label="Available Wi-Fi networks"></div>
+          <p class="hint net-card__foot" id="net-wifi-foot"></p>
+          <div class="net-card__actions">
+            <button type="button" class="btn primary btn-block" id="net-wifi-scan">Scan for networks</button>
+            <button type="button" class="btn btn-block" id="net-wifi-enterprise">Join enterprise network (802.1X)</button>
+            <button type="button" class="btn ghost btn-block hidden" id="net-wifi-disconnect">Disconnect from current network</button>
+          </div>
+        </article>
+
+        <article class="net-card">
+          <div class="net-card__head">
+            <span class="net-card__glyph" aria-hidden="true">
+              <svg viewBox="0 0 24 24" class="net-card__svg" focusable="false">
+                <path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                <circle cx="8" cy="7" r="1.5" fill="currentColor" />
+                <circle cx="16" cy="12" r="1.5" fill="currentColor" />
+                <circle cx="11" cy="17" r="1.5" fill="currentColor" />
+              </svg>
+            </span>
+            <div>
+              <h3 class="net-card__title">Addresses</h3>
+              <p class="net-card__status">Wi-Fi and Ethernet addresses on this recovery machine. Plug a cable for wired DHCP.</p>
+            </div>
+          </div>
+          <div id="net-ip-panel" class="net-ip-list" aria-live="polite">
+            <p class="hint">Loading…</p>
+          </div>
+          <div class="net-card__actions">
+            <button type="button" class="btn ghost btn-block" id="net-ip-refresh">Refresh IP addresses</button>
+          </div>
+        </article>
+
+      </div>
+    </section>
+
+    <dialog id="net-wifi-dialog" class="net-dialog">
+      <div class="net-dialog__panel">
+        <h3 class="net-dialog__title" id="net-wifi-dialog-title">Connect to network</h3>
+        <p class="net-dialog__ssid mono-inline" id="net-wifi-dialog-ssid"></p>
+        <p class="net-dialog__lead" id="net-wifi-dialog-lead"></p>
+        <label class="net-dialog__label" id="net-wifi-dialog-pw-row">Password <input type="password" id="net-wifi-dialog-pw" autocomplete="off" /></label>
+        <div class="dialog-actions">
+          <button type="button" class="btn ghost" id="net-wifi-dialog-cancel">Cancel</button>
+          <button type="button" class="btn primary" id="net-wifi-dialog-go">Connect</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="net-eap-dialog" class="net-dialog">
+      <div class="net-dialog__panel net-dialog__panel--wide">
+        <h3 class="net-dialog__title">Connect to enterprise network (802.1X)</h3>
+        <p class="net-dialog__lead">
+          For Active Directory / NPS / Azure RADIUS networks. Uses EAP-PEAP or EAP-TTLS with MSCHAPv2 by default.
+        </p>
+        <label class="net-dialog__label">
+          Network name (SSID)
+          <input type="text" id="net-eap-ssid" autocomplete="off" placeholder="CorpWiFi" />
+        </label>
+        <label class="net-dialog__label">
+          EAP method
+          <select id="net-eap-method">
+            <option value="PEAP" selected>PEAP (most common for AD/NPS)</option>
+            <option value="TTLS">TTLS</option>
+            <option value="TLS">TLS (certificate-based)</option>
+          </select>
+        </label>
+        <label class="net-dialog__label">
+          Inner authentication
+          <select id="net-eap-phase2">
+            <option value="MSCHAPV2" selected>MSCHAPv2 (default for AD)</option>
+            <option value="PAP">PAP</option>
+            <option value="GTC">GTC</option>
+            <option value="MD5">MD5</option>
+          </select>
+        </label>
+        <label class="net-dialog__label">
+          Identity (username)
+          <input type="text" id="net-eap-identity" autocomplete="username"
+            placeholder="DOMAIN\user  or  user@domain.com" />
+        </label>
+        <label class="net-dialog__label">
+          Password
+          <input type="password" id="net-eap-password" autocomplete="off" />
+        </label>
+        <label class="inline net-dialog__check">
+          <input type="checkbox" id="net-eap-skip-cert" checked />
+          Skip server certificate verification (recommended for recovery)
+        </label>
+        <details class="advanced-details net-dialog__advanced">
+          <summary>Advanced options</summary>
+          <label class="net-dialog__label">
+            Anonymous identity (optional, for privacy)
+            <input type="text" id="net-eap-anon" autocomplete="off" placeholder="anonymous@domain.com" />
+          </label>
+        </details>
+        <div class="dialog-actions">
+          <button type="button" class="btn ghost" id="net-eap-cancel">Cancel</button>
+          <button type="button" class="btn primary" id="net-eap-go">Connect</button>
+        </div>
+      </div>
+    </dialog>
+
+    <section id="panel-commandline" class="panel hidden" aria-label="Command line">
+      <h2>Command line</h2>
+      <p class="hint">
+        Type any <code>bsafe-recovery</code> command. Output streams here as it is produced. Use <kbd>↑</kbd>/<kbd>↓</kbd> for command history. <strong>This shell is restricted to <code>bsafe-recovery</code></strong>; arbitrary shell pipelines are not supported.
+      </p>
+
+      <div class="cli-shell">
+        <div class="cli-toolbar">
+          <span class="cli-toolbar__status" id="cli-status" aria-live="polite">Idle</span>
+          <button type="button" class="btn ghost small" id="cli-clear">Clear</button>
+        </div>
+        <div class="cli-scroll" id="cli-scroll" role="log" aria-live="polite" aria-atomic="false"></div>
+        <form class="cli-prompt" id="cli-form" autocomplete="off">
+          <span class="cli-prompt__sigil" aria-hidden="true">bsafe-recovery&nbsp;$</span>
+          <input
+            type="text"
+            class="cli-prompt__input"
+            id="cli-input"
+            spellcheck="false"
+            autocapitalize="off"
+            autocorrect="off"
+            placeholder="Type a command"
+            aria-label="Command"
+          />
+          <button type="submit" class="btn primary" id="cli-run">Run</button>
+          <button type="button" class="btn warn hidden" id="cli-cancel">Cancel</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="panel-about" class="panel hidden" aria-label="About">
+      <h2>About</h2>
+      <div id="about-version-display" class="about-version-info">
+        <p class="hint">Loading version...</p>
+      </div>
+      <p class="hint">
+        This boot USB has a writable <span class="mono-inline">BSAFE</span> folder for notes and extra files
+        (screenshots go in <span class="mono-inline">BSAFE/screens</span>). On this live image it is usually
+        <span class="mono-inline">/media/bsafe/BSAFE/BSAFE</span>. On a WinPE stick it is the <span class="mono-inline">BSAFE</span>
+        folder on the USB drive letter. That folder is ordinary storage, not a saved Wi-Fi session.
+      </p>
+    </section>
+  </main>
+
+  <!-- Reusable confirm dialog - replaces native window.confirm() so WebKit
+       never shows the ugly "JavaScript - …" title bar. -->
+  <dialog id="confirm-dialog" class="info-dialog confirm-dialog" aria-modal="true" aria-labelledby="confirm-dialog-title">
+    <div class="info-dialog__panel">
+      <header class="info-dialog__head">
+        <h3 class="info-dialog__title" id="confirm-dialog-title">Confirm</h3>
+      </header>
+      <div class="info-dialog__body">
+        <p id="confirm-dialog-msg" class="dialog-copy"></p>
+        <div class="dialog-actions">
+          <button type="button" class="btn ghost small" id="confirm-dialog-cancel">Cancel</button>
+          <button type="button" class="btn danger small" id="confirm-dialog-ok">Confirm</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="phrase-dialog" class="info-dialog confirm-dialog" aria-modal="true" aria-labelledby="phrase-dialog-title">
+    <div class="info-dialog__panel">
+      <header class="info-dialog__head">
+        <h3 class="info-dialog__title" id="phrase-dialog-title">Confirm phrase</h3>
+      </header>
+      <div class="info-dialog__body">
+        <p id="phrase-dialog-msg" class="dialog-copy"></p>
+        <label class="recover-field-label" for="phrase-dialog-input">Type the phrase exactly</label>
+        <input type="text" id="phrase-dialog-input" class="recover-field-input dialog-input-gap" autocomplete="off" spellcheck="false" />
+        <div class="dialog-actions">
+          <button type="button" class="btn ghost small" id="phrase-dialog-cancel">Cancel</button>
+          <button type="button" class="btn danger small" id="phrase-dialog-ok">Continue</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="info-dialog" class="info-dialog">
+    <div class="info-dialog__panel">
+      <header class="info-dialog__head">
+        <h3 class="info-dialog__title" id="info-dialog-title">Details</h3>
+        <button type="button" class="btn ghost small info-dialog__close" id="info-dialog-close" aria-label="Close">Close</button>
+      </header>
+      <div class="info-dialog__body" id="info-dialog-body"></div>
+    </div>
+  </dialog>
+
+  <!-- User messages (errors, warnings, short confirmations): replaces stacking
+       result cards for anything that is not a substantive CLI result body. -->
+  <dialog id="message-dialog" class="info-dialog message-dialog" aria-modal="true" aria-labelledby="message-dialog-title">
+    <div class="info-dialog__panel message-dialog__panel">
+      <header class="info-dialog__head message-dialog__head">
+        <span class="message-dialog__badge-slot" id="message-dialog-badge-slot"></span>
+        <h3 class="info-dialog__title message-dialog__title" id="message-dialog-title">Message</h3>
+      </header>
+      <div class="info-dialog__body message-dialog__body" id="message-dialog-body"></div>
+      <details class="message-dialog__tech hidden" id="message-dialog-details">
+        <summary>Technical details</summary>
+        <pre id="message-dialog-details-pre"></pre>
+      </details>
+      <footer class="message-dialog__foot">
+        <div id="message-dialog-foot-host" class="message-dialog__foot-host"></div>
+      </footer>
+    </div>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

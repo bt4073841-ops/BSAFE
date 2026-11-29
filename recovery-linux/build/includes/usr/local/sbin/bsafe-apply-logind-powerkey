@@ -1,0 +1,26 @@
+#!/bin/sh
+# Re-apply logind power-button policy (live images and LightDM can override drop-ins late).
+set +e
+LOG=/run/bsafe-logind-powerkey.log
+umask 022
+{
+  echo "bsafe-apply-logind-powerkey: $(date -Is 2>/dev/null || date)"
+  BUS=org.freedesktop.login1
+  OBJ=/org/freedesktop/login1
+  IFACE=org.freedesktop.login1.Manager
+  if busctl status "$BUS" >/dev/null 2>&1; then
+    busctl set-property "$BUS" "$OBJ" "$IFACE" HandlePowerKey s poweroff 2>&1 || true
+    busctl set-property "$BUS" "$OBJ" "$IFACE" HandlePowerKeyLongPress s poweroff 2>&1 || true
+    busctl set-property "$BUS" "$OBJ" "$IFACE" HandleSuspendKey s ignore 2>&1 || true
+    busctl set-property "$BUS" "$OBJ" "$IFACE" HandleHibernateKey s ignore 2>&1 || true
+    busctl set-property "$BUS" "$OBJ" "$IFACE" PowerKeyIgnoreInhibited b true 2>&1 || true
+    busctl get-property "$BUS" "$OBJ" "$IFACE" HandlePowerKey 2>&1 || true
+    busctl get-property "$BUS" "$OBJ" "$IFACE" PowerKeyIgnoreInhibited 2>&1 || true
+  else
+    echo "logind not on D-Bus yet"
+  fi
+  echo "inhibitors:"
+  loginctl list-inhibitors 2>&1 || true
+} >>"$LOG" 2>&1
+chmod 0644 "$LOG" 2>/dev/null || true
+exit 0

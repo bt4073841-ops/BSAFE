@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE Documentation</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .doc-split { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; margin: 2rem 0; }
+    @media (max-width: 700px) { .doc-split { grid-template-columns: 1fr; } }
+    .doc-box { background: #111827; border: 1px solid #1f2937; border-radius: 8px; padding: 1.5rem; }
+    .doc-box h2 { margin-top: 0; font-size: 1.2rem; color: #60a5fa; border: none; padding: 0; }
+    .doc-box p { color: #9ca3af; font-size: 0.95rem; margin: 0.5rem 0 1rem; }
+    .doc-box ul { list-style: none; padding-left: 0; }
+    .doc-box li { margin: 0.5rem 0; }
+    .doc-box a { color: #60a5fa; text-decoration: none; }
+    .doc-box a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <header class="doc-header">
+    <a href="README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="README.html">Docs home</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <h1>BSAFE Documentation</h1>
+      <p class="lead">Choose your path: end-user guides and reference, or developer and operations documentation.</p>
+
+      <div class="doc-split">
+        <div class="doc-box">
+          <h2>User documentation</h2>
+          <p>Getting started, using the Agent and Manager, portal account, licensing, and troubleshooting.</p>
+          <ul>
+            <li><a href="user/index.html">User docs index</a></li>
+            <li><a href="user/USER_GETTING_STARTED.html">Getting started</a></li>
+            <li><a href="user/USER_FLASHBACK.html">BSAFE Flashback</a> (Explorer recover-permission check)</li>
+            <li><a href="user/USER_PORTAL_USER_GUIDE.html">Portal user guide</a></li>
+            <li><a href="user/USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a> (Manage tab, ProgramData folder, CLI)</li>
+            <li><a href="user/DOCUMENTATION.html">Agent command reference</a></li>
+            <li><a href="user/DOCUMENTATION_SERVER.html">Manager reference</a></li>
+            <li><a href="legal/USER_AGREEMENT.txt">User agreement</a></li>
+          </ul>
+        </div>
+        <div class="doc-box">
+          <h2>Developer documentation</h2>
+          <p>Architecture, protocols, deployment, security, API, and licensing server internals.</p>
+          <ul>
+            <li><a href="developer/index.html">Developer docs index</a></li>
+            <li><a href="developer/SOLUTION_REPOSITORY.html">Solution repository guide</a> (Windows solution, MSBuild, <code>artifacts/</code>, MSIs) &middot; <a href="developer/SOLUTION_REPOSITORY.md">Markdown</a></li>
+            <li><a href="developer/CONFIG_REFERENCE.md">Config reference</a> (registry and env vars)</li>
+            <li><a href="developer/ERROR_HANDLING.md">Error handling</a> (GUI and support)</li>
+            <li><a href="operations/CUSTOMER_LAUNCH_CHECKLIST.md">Customer launch checklist</a> (portal + product + commercial)</li>
+            <li><a href="operations/RECOVERY_HARDWARE_VALIDATION.md">Recovery hardware validation</a> (WinPE drivers, DHR matrix, Linux Secure Boot deliverable)</li>
+            <li><a href="developer/ops/DEPLOYMENT_RUNBOOK.html">Deployment runbook</a></li>
+            <li><a href="developer/protocol/ARCHITECTURE_BASELINE.html">Architecture</a></li>
+            <li><a href="developer/bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html">Snapshot list and backup vs source size</a></li>
+            <li><a href="developer/bsafe/BSAFE_LINUX_RECOVERY.html">Linux recovery ISO (live USB)</a></li>
+            <li><a href="developer/licensing-php/API_AND_FEATURES.md">Licensing PHP API and features</a></li>
+            <li><a href="developer/ROADMAP.html">Roadmap</a></li>
+            <li><a href="legal/LICENSE.txt">License</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <p style="margin-top:1.5rem; color:#6b7a99; font-size:0.9rem;">All documentation lives under <code>docs/</code>. User docs are in <code>docs/user/</code>; developer and ops docs are in <code>docs/developer/</code>. Shared legal text is in <code>docs/legal/</code>.</p>
+      <p style="margin-top:0.75rem; color:#6b7a99; font-size:0.9rem;"><strong>Build outputs:</strong> Shipping binaries and MSIs land under repo-root <code>artifacts/</code> (gitignored). See <a href="developer/SOLUTION_REPOSITORY.html">Solution repository guide</a> for paths. Agent MSI <code>bsafe_agent.msi</code> (WiX <code>bsafe_installer</code>); executables <code>bsafe.exe</code>, <code>bsafe_service.exe</code>, <code>bsafe_ui.exe</code>, <code>bsafe_manager.exe</code>. Registry root <code>HKLM\SOFTWARE\bsafe</code>.</p>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &copy; 2026 . All rights reserved.</footer>
+</body>
+</html>

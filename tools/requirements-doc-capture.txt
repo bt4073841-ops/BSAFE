@@ -1,0 +1,9 @@
+# Optional dependencies for documentation screenshot automation (tools/.venv).
+# Install:  python -m pip install -r tools/requirements-doc-capture.txt
+# Portal/Manager browser automation (optional):
+#   playwright install chromium
+
+pywinauto>=0.6.8
+pyautogui>=0.9.54
+Pillow>=10.0.0
+playwright>=1.40.0

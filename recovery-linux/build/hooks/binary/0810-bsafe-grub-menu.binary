@@ -1,0 +1,189 @@
+#!/bin/sh
+# BSAFE: stock Debian/Ubuntu live-build writes a multi-entry grub.cfg (Live + failsafe / safe
+# graphics). Some firmware loads that file instead of only the slim standalone EFI image from
+# 0800-bsafe-efibootimg.binary. Prune rescue entries, force immediate default boot, optional splash.
+set -eu
+
+LABEL=0810-bsafe-grub-menu
+
+if [ ! -d binary ]; then
+	echo "$LABEL: no binary/ (skip)" >&2
+	exit 0
+fi
+
+if [ -f config/bsafe-efiboot-splash.png ]; then
+	mkdir -p binary/boot/grub
+	cp -f config/bsafe-efiboot-splash.png binary/boot/grub/splash.png
+	echo "$LABEL: copied splash -> binary/boot/grub/splash.png"
+fi
+
+# Remove any distro GRUB themes (Ubuntu purple / Debian blue) so they cannot override our splash.
+for _td in binary/boot/grub/themes binary/boot/grub/theme.txt; do
+	if [ -e "$_td" ]; then
+		rm -rf "$_td"
+		echo "$LABEL: removed distro GRUB theme $_td"
+	fi
+done
+
+if [ -f binary/boot/grub/splash.png ]; then
+	export BSAFE_GRUB_HAVE_SPLASH=1
+else
+	export BSAFE_GRUB_HAVE_SPLASH=0
+fi
+
+PATCHED_COUNT_FILE=$(mktemp)
+echo 0 >"$PATCHED_COUNT_FILE"
+find binary -name grub.cfg -type f ! -path '*/chroot/*' 2>/dev/null | while IFS= read -r f; do
+	[ -f "$f" ] || continue
+	echo "patched" >>"$PATCHED_COUNT_FILE"
+	echo "$LABEL: BEFORE $f -> $(grep -E '^[[:space:]]*(set[[:space:]]+(timeout|timeout_style|default)|menuentry)' "$f" 2>/dev/null | head -8 | tr '\n' '|')" >&2
+	BSAFE_GRUB_CFG="$f" python3 <<'PY'
+import os, re
+
+path = os.environ["BSAFE_GRUB_CFG"]
+with open(path, "r", encoding="utf-8", errors="replace") as fh:
+    s = fh.read()
+
+def drop_unwanted_menuentries(text: str) -> str:
+    """Rename stock failsafe entries to BSAFE full-graphics; drop unknown fail-safe variants."""
+    key_drop = re.compile(r"fail-safe|fail\s*safe", re.I)
+    key_rename = re.compile(r"failsafe|fail-safe|fail\s*safe|safe\s+graphics", re.I)
+    out = []
+    pos = 0
+    menu_idx = 0
+    while pos < len(text):
+        m = re.search(r"(?m)^[ \t]*menuentry[ \t]+", text[pos:])
+        if not m:
+            out.append(text[pos:])
+            break
+        start = pos + m.start()
+        out.append(text[pos:start])
+        brace = text.find("{", start)
+        if brace < 0:
+            out.append(text[start:])
+            break
+        depth = 0
+        i = brace
+        while i < len(text):
+            ch = text[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    block = text[start : i + 1]
+                    header = text[start:brace]
+                    if key_rename.search(header):
+                        block = re.sub(
+                            r'(?m)^([ \t]*menuentry[ \t]+)[^\{]+',
+                            r'\1"BSAFE Recovery (full graphics)" {',
+                            block,
+                            count=1,
+                        )
+                        out.append(block)
+                    elif key_drop.search(header):
+                        pass
+                    else:
+                        if menu_idx == 0:
+                            block = re.sub(
+                                r'(?m)^([ \t]*menuentry[ \t]+)[^\{]+',
+                                r'\1"BSAFE Recovery (safe graphics)" {',
+                                block,
+                                count=1,
+                            )
+                        out.append(block)
+                    menu_idx += 1
+                    pos = i + 1
+                    break
+            i += 1
+        else:
+            out.append(text[start:])
+            break
+    return "".join(out)
+
+
+s = drop_unwanted_menuentries(s)
+
+# Strip distro GRUB theme references (Ubuntu purple, Debian blue) so only our splash.png shows.
+s = re.sub(r"(?m)^[ \t]*set[ \t]+theme=.*\n?", "", s)
+s = re.sub(r"(?m)^[ \t]*insmod[ \t]+gfxmenu\s*\n?", "", s)
+s = re.sub(r"(?m)^[ \t]*loadfont[ \t]+.*\n?", "", s)
+
+# Immediate boot to default entry; do not show the selection menu.
+# Strip every existing timeout / timeout_style / default line so nothing later in the file can reset
+# them, then unconditionally prepend the BSAFE block. Catches templated values like
+# `set timeout="${LB_BOOTAPPEND_TIMEOUT}"` (Ubuntu noble) where the digit-only regex missed.
+s = re.sub(r"(?m)^[ \t]*set[ \t]+timeout=[^\n]*\n?", "", s)
+s = re.sub(r"(?m)^[ \t]*set[ \t]+timeout_style=[^\n]*\n?", "", s)
+# Keep one default= directive (the first); drop the rest so nothing later overrides it.
+_seen_default = {"v": False}
+def _drop_extra_default(m):
+    if _seen_default["v"]:
+        return ""
+    _seen_default["v"] = True
+    return m.group(0)
+s = re.sub(r"(?m)^[ \t]*set[ \t]+default=[^\n]*\n", _drop_extra_default, s)
+if not _seen_default["v"]:
+    s = "set default=0\n" + s
+# Failsafe: show the GRUB menu briefly so operators can pick safe vs full graphics.
+_menu_count = len(re.findall(r"(?m)^[ \t]*menuentry[ \t]+", s))
+if _menu_count > 1:
+    s = re.sub(r"(?m)^### BSAFE_GRUB_NOMENU ###\nset timeout=\d+\nset timeout_style=\w+\n", "", s)
+    s = (
+        "### BSAFE_GRUB_NOMENU ###\n"
+        "set timeout=5\n"
+        "set timeout_style=menu\n"
+    ) + s
+else:
+    s = (
+        "### BSAFE_GRUB_NOMENU ###\n"
+        "set timeout=3\n"
+        "set timeout_style=menu\n"
+    ) + s
+
+# Graphical mode before any menuentry so GRUB never flashes text.
+# Background color matches splash.svg gradient midpoint so even the first GRUB frame is BSAFE blue.
+if "BSAFE_GRUB_GFXMODE" not in s:
+    gfx = (
+        "### BSAFE_GRUB_GFXMODE ###\n"
+        "insmod all_video\n"
+        "insmod gfxterm\n"
+        "set gfxmode=auto\n"
+        "terminal_output gfxterm\n"
+        "set color_normal=light-blue/blue\n"
+        "set color_highlight=white/blue\n"
+        "set menu_color_normal=light-blue/blue\n"
+        "set menu_color_highlight=white/blue\n"
+        "set gfxpayload=keep\n"
+    )
+    mm0 = re.search(r"(?m)^[ \t]*menuentry[ \t]+", s)
+    if mm0:
+        s = s[: mm0.start()] + gfx + s[mm0.start() :]
+    else:
+        s += gfx
+
+if os.environ.get("BSAFE_GRUB_HAVE_SPLASH") == "1" and "BSAFE_GRUB_SPLASH" not in s:
+    mm = re.search(r"(?m)^[ \t]*menuentry[ \t]+", s)
+    if mm:
+        ins = (
+            "### BSAFE_GRUB_SPLASH ###\n"
+            "insmod png\n"
+            "background_image -m stretch /boot/grub/splash.png\n"
+        )
+        s = s[: mm.start()] + ins + s[mm.start() :]
+
+with open(path, "w", encoding="utf-8", newline="\n") as fh:
+    fh.write(s)
+PY
+	echo "$LABEL: AFTER  $f -> $(grep -E '^[[:space:]]*(set[[:space:]]+(timeout|timeout_style|default)|menuentry)' "$f" 2>/dev/null | head -8 | tr '\n' '|')" >&2
+	echo "$LABEL: patched $f"
+done
+
+PATCHED_N=$(($(wc -l <"$PATCHED_COUNT_FILE" 2>/dev/null || echo 1) - 1))
+rm -f "$PATCHED_COUNT_FILE"
+echo "$LABEL: patched $PATCHED_N grub.cfg file(s) under binary/"
+if [ "$PATCHED_N" -le 0 ]; then
+	echo "$LABEL: WARNING: no grub.cfg under binary/ — UEFI boot will use whatever live-build wrote (menu may show)" >&2
+fi
+
+exit 0

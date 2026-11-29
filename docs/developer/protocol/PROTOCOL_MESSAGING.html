@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Messaging Protocol</title>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../../README.html">Docs index</a> / Protocol</div>
+      <h1>Messaging Protocol (Rigid Definition)</h1>
+      <p class="lead">Authoritative definition of how the Agent, Manager, License Server, and Local GUI communicate. All implementations must follow this protocol so that state and messaging stay consistent.</p>
+
+      <h2>Protocol family (how they fit together)</h2>
+      <p>The system uses <strong>four distinct wire protocols</strong>. They form a single coherent messaging design: each link uses the right protocol for its context, and the same <em>semantics</em> (who is authority, what fields mean) apply across the system.</p>
+      <table>
+        <thead><tr><th>Link</th><th>Wire format</th><th>Transport</th><th>Reference</th></tr></thead>
+        <tbody>
+          <tr><td>Local GUI &harr; Service</td><td>Key-value lines (<code>verb=...\nkey=value\n\n</code>), escaped. Response: <code>ok</code>, <code>message</code>, <code>output</code>, <code>exitCode</code>, <code>errorCode</code>.</td><td>Named pipe (<code>\\.\pipe\BSAFE.LocalControl</code>)</td><td><a href="IPC_LOCAL_PROTOCOL.html">IPC Local Protocol</a></td></tr>
+          <tr><td>Agent &harr; Manager</td><td>JSON. WebSocket: frames with <code>type</code> (heartbeat, command, ack, result, query, query_result, ping, pong) and type-specific payload. HTTP: same JSON bodies (heartbeat body, command array, ack/result body).</td><td>WebSocket (<code>/ws/agent</code>) primary; HTTP fallback</td><td>Section 3</td></tr>
+          <tr><td>Browser &harr; Manager</td><td>JSON. WebSocket frames with <code>type</code> (hello, subscribe, unsubscribe, query, ipc_result, agent_heartbeat, agent_ack, agent_result, agent_connected, agent_disconnected, ping, pong).</td><td>WebSocket (<code>/ws/dashboard</code>), session cookie auth</td><td>Section 3b</td></tr>
+          <tr><td>Agent &harr; License server</td><td>JSON request/response. Same content model as Manager for machine/plan identity where relevant; license-specific fields (e.g. <code>entitlementToken</code>) for activate/refresh.</td><td>HTTP (POST /api/licenses/activate, POST /api/licenses/refresh)</td><td>Section 4</td></tr>
+        </tbody>
+      </table>
+      <p>So: <strong>IPC is custom (key=value)</strong> for low-friction local use; <strong>all remote links use JSON over HTTP or WebSocket</strong>. Naming and semantics (e.g. <code>machine</code>, <code>licensed</code>, <code>license_state</code>) are aligned so that the Manager heartbeat payload and the license server activate/refresh contracts fit the same conceptual model. Implementations must use the same field names and meanings as defined in this document and the linked specs.</p>
+
+      <h2>1. Roles and authority</h2>
+      <table>
+        <thead><tr><th>Component</th><th>Role</th><th>Authority</th></tr></thead>
+        <tbody>
+          <tr><td><strong>License server</strong></td><td>External HTTP API (e.g. www.). Activates and refreshes machine licenses.</td><td><strong>Source of truth</strong> for whether a machine is licensed. Only the license server can grant or revoke.</td></tr>
+          <tr><td><strong>Agent (bsafe.exe + bsafe_service.exe)</strong></td><td>Runs on each managed machine. Holds a <em>cache</em> of license state in registry (HKLM). Sends heartbeats to the Manager. Executes commands from the Manager.</td><td>Cache is derived from the last successful activate/refresh or from Manager-issued license-clear-cache. Agent does not decide license state; it reports cached state.</td></tr>
+          <tr><td><strong>Manager (bsafe_manager.exe)</strong></td><td>Central HTTPS server. Receives heartbeats, stores agent state, queues commands, serves web UI.</td><td><strong>Displays only what the agent last sent</strong> in the heartbeat. Manager does not query the license server for "is this machine licensed?"; it shows the agent's reported <code>licensed</code> and <code>license_state</code>.</td></tr>
+          <tr><td><strong>Local GUI (bsafe_ui.exe)</strong></td><td><strong>BSAFE Agent</strong> on the machine. Talks to the local service via named-pipe IPC only.</td><td>Shows UI state from IPC responses. For license_activate / license_refresh, the GUI must show the <strong>actual server error</strong> (response <code>message</code> and <code>output</code>) on failure so the user sees why activation failed.</td></tr>
+        </tbody>
+      </table>
+      <div class="callout">
+        <div class="callout-title">Why Manager can show "licensed" when the license server says not</div>
+        <p>The Manager shows whatever the agent last sent in its heartbeat. The agent's heartbeat is built from its <em>local cache</em>. If the agent has not successfully refreshed recently, or the license was revoked on the server after the last refresh, the cache can still say "licensed" until: (1) the agent runs a refresh and the server returns revoked/expired (agent then clears cache), or (2) the Manager queues <code>license-clear-cache</code> for the agent (e.g. when the agent reports <code>license_server_unreachable</code>). So "Manager says licensed" and "license server says not" means the agent's cache is stale; the protocol corrects this via periodic refresh and/or Manager-issued clear-cache.</p>
+      </div>
+
+      <h2>2. Local GUI &harr; Service (IPC)</h2>
+      <p>See <a href="IPC_LOCAL_PROTOCOL.html">IPC Local Protocol</a> for transport (named pipe, envelope format, trust).</p>
+      <h3>License verbs: response semantics</h3>
+      <ul>
+        <li><strong>license_activate</strong>: Request fields <code>server</code>, <code>licenseKey</code>, optional <code>repo</code>, <code>dontVerify</code>. Response: <code>ok=1</code> and <code>message=license activated</code> on success. On failure, <code>ok=0</code>, <code>message=license activation failed</code>, and <code>output</code> contains the CLI stderr (e.g. "ERROR: Activation failed (HTTP 403)" or the license layer error). The Local GUI must surface <code>message</code> and/or the first line of <code>output</code> to the user so they see the real error from the license server.</li>
+        <li><strong>license_refresh</strong>: Same idea; on failure <code>output</code> carries the server or network error. GUI must show it.</li>
+        <li><strong>license_status</strong>: Returns current cached state only (no network call). Used for heartbeat snapshot and for UI display.</li>
+      </ul>
+
+      <h2>3. Agent &harr; Manager (WebSocket primary, HTTP fallback)</h2>
+      <p>The agent (<code>bsafe_service.exe</code>) connects to the Manager either by <strong>WebSocket</strong> (<code>/ws/agent</code>) or by <strong>HTTP polling</strong>. Both use the same message semantics.</p>
+
+      <h3>3.1 Transport</h3>
+      <ul>
+        <li><strong>WebSocket</strong>: Single long-lived connection per machine. Agent sends JSON frames. Manager pushes commands and pings. Agent sends heartbeats every 30s and responds to ping with pong.</li>
+        <li><strong>HTTP fallback</strong>: Agent POSTs to <code>/api/heartbeat</code> (with body = heartbeat JSON), then GETs <code>/api/commands/pending?machine=&lt;id&gt;</code>. Same heartbeat payload and command payload format as WebSocket. Used when WebSocket is unavailable.</li>
+      </ul>
+
+      <h3>3.1.1 Reconnection behavior</h3>
+      <p>When the WebSocket connection drops (e.g. Manager restart or network issue), the agent attempts to reconnect:</p>
+      <ol>
+        <li>Immediately after a WS session ends, the agent sends one HTTP bridge heartbeat and tries up to <strong>3 fast WS retries</strong> at 5-second intervals.</li>
+        <li>If fast retries fail, the agent falls back to HTTP polling with exponential backoff: 15s, 30s, 60s (capped). Each iteration tries WS first, then HTTP.</li>
+        <li>On a successful heartbeat (WS or HTTP), the backoff resets to 15s.</li>
+      </ol>
+      <p><strong>IPC fallback recency:</strong> When the Manager relays an IPC query to a poll-only agent (no WebSocket), it requires the agent to have heartbeated within the last <strong>300 seconds</strong>. Stale entries (e.g. from agents that disappeared) are rejected with HTTP 502.</p>
+
+      <h3>3.2 Message types (Agent &harr; Manager WebSocket)</h3>
+      <table>
+        <thead><tr><th>type</th><th>Direction</th><th>Payload</th></tr></thead>
+        <tbody>
+          <tr><td><code>heartbeat</code></td><td>Agent &rarr; Manager</td><td>JSON: <code>machine</code>, <code>version</code>, <code>os</code>, <code>uptime_sec</code>, <code>licensed</code>, <code>license_state</code>, <code>license_plan</code>, <code>license_plan_id</code>, <code>timestamp</code>. Optional: <code>license_server_unreachable</code> (true when agent could not reach the license server on last refresh attempt; Manager may then queue <code>license-clear-cache</code> for that machine).</td></tr>
+          <tr><td><code>command</code></td><td>Manager &rarr; Agent</td><td>JSON: <code>id</code>, <code>command</code>, <code>args</code>, <code>plan_name</code>, <code>correlation_id</code>. Agent executes and sends ack then result.</td></tr>
+          <tr><td><code>ack</code></td><td>Agent &rarr; Manager</td><td>JSON: <code>commandId</code>. Marks command as running.</td></tr>
+          <tr><td><code>result</code></td><td>Agent &rarr; Manager</td><td>JSON: <code>commandId</code>, <code>status</code> (completed|failed), <code>message</code>, <code>correlation_id</code>.</td></tr>
+          <tr><td><code>query</code></td><td>Manager &rarr; Agent</td><td>JSON: <code>id</code> (unique query ID), <code>verb</code> (IPC verb name), <code>fields</code> (object of key-value pairs). Manager forwards queries from the browser or HTTP IPC relay to the agent.</td></tr>
+          <tr><td><code>query_result</code></td><td>Agent &rarr; Manager</td><td>JSON: <code>id</code> (matching query ID), <code>verb</code>, <code>ok</code> (boolean), <code>exitCode</code>, <code>errorCode</code>, <code>message</code>, <code>output</code>, <code>data</code> (raw JSON when structured, string otherwise), <code>fields</code> (object of additional key-value pairs).</td></tr>
+          <tr><td><code>sync_status</code></td><td>Manager &rarr; Agent</td><td>JSON: <code>{"type":"sync_status"}</code> (no payload). Asks the agent to immediately push a fresh heartbeat, its live activity (if running), and the persisted <code>&lt;last_run&gt;</code> report for every known repo. See <a href="#fleet-sync">3.7 Fleet status sync</a>.</td></tr>
+          <tr><td><code>ping</code> / <code>pong</code></td><td>Both</td><td>Keepalive. Manager pings every 30s (both WS_PING frame and JSON <code>{"type":"ping"}</code>); agent replies with pong. Stale client (no pong in 90s) is disconnected.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>3.3 Verb catalog (query/query_result)</h3>
+      <p>The following verbs are allowed for remote queries. Verbs marked <strong>(mutating)</strong> are logged in the audit trail when invoked via the browser WebSocket.</p>
+      <h4>Read-only verbs</h4>
+      <ul>
+        <li><code>status</code>, <code>activity_status</code>, <code>manager_status</code>, <code>scheduler_status</code></li>
+        <li><code>list_destinations</code>, <code>get_destination_credentials_user</code>, <code>get_backup_path</code></li>
+        <li><code>plan_list</code>, <code>list_snapshots</code> (tab lines <code>ENTRY</code> / <code>DISK</code>; see <a href="../bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html">snapshot listing reference</a>), <code>list_disk_volumes</code> (<code>VOL</code> lines when <code>bdm</code> set; JSON drives when omitted), <code>repo_status</code>, <code>browse_repo</code></li>
+        <li><code>browse_filesystem</code> (10 req/s per agent), <code>find_bsafe_bst</code> (2 req/s per agent)</li>
+        <li><code>license_status</code>, <code>report_email_get</code></li>
+        <li><code>scheduler_catchup_get</code>, <code>has_repo_encrypt_password</code>, <code>repo_has_encryption_marker</code></li>
+        <li><code>update_status</code>, <code>update_plan</code></li>
+      </ul>
+      <h4>Mutating verbs (audited)</h4>
+      <ul>
+        <li><code>add_destination</code>, <code>delete_destination</code>, <code>set_destination_credentials</code>, <code>set_backup_path</code></li>
+        <li><code>plan_add</code>, <code>plan_update</code>, <code>plan_delete</code>, <code>plan_run</code></li>
+        <li><code>report_email_set</code>, <code>report_email_clear</code>, <code>report_email_test</code></li>
+        <li><code>scheduler_catchup_set</code>, <code>set_repo_encrypt_password</code>, <code>delete_repo_encrypt_password</code></li>
+        <li><code>backup_pause</code>, <code>backup_resume</code>, <code>backup_cancel</code>, <code>cli_cancel</code></li>
+        <li><code>license_activate</code>, <code>license_refresh</code>, <code>license_clear</code></li>
+        <li><code>create_directory</code> (5 req/s per agent): creates one folder on the agent under an existing directory (manager remote browse)</li>
+      </ul>
+
+      <h3>3.4 browse_filesystem verb</h3>
+      <p>Lists the contents of a directory on the agent machine (Windows). Used by the browser UI for remote path selection.</p>
+      <ul>
+        <li><strong>Request fields:</strong> <code>path</code> (directory path). Leading/trailing whitespace is stripped first. If <code>path</code> is empty or omitted after trim, the agent lists logical drives (<code>C:\</code>, <code>D:\</code>, …) as <code>dir</code> entries so the client can start at &quot;This PC&quot; instead of assuming <code>C:\</code>.</li>
+        <li><strong>UNC:</strong> When <code>path</code> is a UNC path (<code>\\server\share\...</code>), the agent calls <code>EnsureRepoConnected</code> before listing (same SMB connection logic as <code>browse_repo</code>): optional request fields <code>unc_user</code> and <code>unc_password</code> are used when non-empty; otherwise stored destination or backup credentials for that share root are used. If the share is still unreachable, the agent returns <code>ok=0</code> with <code>error.path.unc_unreachable</code>.</li>
+        <li><strong>Response data:</strong> JSON array of <code>{"name", "type" ("dir"|"file"), "size", "lastModified"}</code></li>
+        <li><strong>Response fields:</strong> <code>resolvedPath</code> (UTF-8 string): canonical directory on the agent, or empty when the listing was the drive root (empty <code>path</code> request). Clients should show an empty path bar or &quot;This PC&quot; when <code>resolvedPath</code> is empty.</li>
+        <li><strong>Security:</strong> Non-empty paths are normalized with <code>fs::canonical</code>. Rate-limited to 10 requests/second per agent when invoked via browser WebSocket. Max 1000 entries per directory.</li>
+      </ul>
+
+      <h3>3.5 find_bsafe_bst verb</h3>
+      <p>Recursively searches for <code>bsafe.bst</code> files under a starting directory on the agent. Used by the manager's remote browse modal for GUI-style backup file discovery.</p>
+      <ul>
+        <li><strong>Request fields:</strong> <code>path</code> (required non-empty start directory after trim; omitting or whitespace-only returns <code>error.path.required</code>), optional <code>maxDepth</code> (default 8, capped 32), optional <code>maxResults</code> (default 200, capped 2000); optional <code>unc_user</code> / <code>unc_password</code> when <code>path</code> is UNC (same behavior as <code>browse_filesystem</code>)</li>
+        <li><strong>Response data:</strong> JSON array of <code>{"name","path","type","size","lastModified"}</code> where <code>type</code> is <code>file</code></li>
+        <li><strong>Response fields:</strong> <code>resolvedPath</code> (canonical start directory), <code>count</code> (number of matches returned)</li>
+        <li><strong>Security:</strong> Same canonical path validation as <code>browse_filesystem</code>. Rate-limited to 2 requests/second per agent via browser WebSocket.</li>
+      </ul>
+
+      <h3>3.5b create_directory verb</h3>
+      <p>Creates a single new directory on the agent under an existing parent path. Used by the manager &quot;Browse agent computer&quot; modal (<strong>New folder…</strong>).</p>
+      <ul>
+        <li><strong>Request fields:</strong> <code>path</code> (required): existing parent directory (same rules as <code>browse_filesystem</code>; not empty / not &quot;This PC&quot;). <code>name</code> (required): single path segment, max 200 characters; no <code>\ / : * ? &quot; &lt; &gt; |</code> or control characters; not <code>.</code> or <code>..</code>. Optional <code>unc_user</code> / <code>unc_password</code> for UNC parents.</li>
+        <li><strong>Response fields:</strong> <code>resolvedPath</code> (UTF-8): canonical path of the new folder.</li>
+        <li><strong>Security:</strong> Parent is canonicalized; fails if the child already exists. Rate-limited to 5 requests/second per agent via browser WebSocket. Audited as a mutating verb.</li>
+      </ul>
+
+      <h3>3.6 browse_repo verb (enhanced)</h3>
+      <p>Lists the contents of a backup repository directory. Supports sub-path navigation.</p>
+      <ul>
+        <li><strong>Request fields:</strong> <code>repo</code> (repository root path), <code>path</code> (optional sub-path within repo)</li>
+        <li><strong>Response data:</strong> JSON array of <code>{"name", "type" ("dir"|"file"), "size", "lastModified"}</code></li>
+      </ul>
+
+      <h3 id="fleet-sync">3.7 Fleet status sync</h3>
+      <p>To make the dashboard reflect current fleet state the moment it opens (instead of waiting for the next scheduled heartbeat), the Manager can ask agents to push status on demand. Two channels carry the same request:</p>
+      <ul>
+        <li><strong>WebSocket:</strong> Manager pushes <code>{"type":"sync_status"}</code> to connected agents.</li>
+        <li><strong>HTTP fallback:</strong> Manager sets a one-shot <code>sync_status: true</code> field on the poll-only agent's next <code>/api/heartbeat</code> response.</li>
+      </ul>
+      <p>On either trigger the agent pushes (1) a heartbeat, (2) its current <code>activity</code> if an operation is running, and (3) the persisted <code>&lt;last_run&gt;</code> report from each known repo's <code>bsafe.bst</code> via <code>POST /api/report</code>. The agent guards this with single-flight plus a ~5s throttle so overlapping triggers (multiple operators, multiple browser tabs, WS and HTTP arriving together) do not spawn duplicate repo I/O. Because <code>/api/report</code> is deduped by identity &mdash; the tuple (<code>machine</code>, <code>operation</code>, <code>plan_name</code>, <code>finished</code>), see <a href="HTTP_REMOTE_PROTOCOL.html">HTTP Remote Protocol</a> &mdash; any duplicates that do slip through update the same Reports row in place instead of stacking.</p>
+      <p>The probe originates from <code>POST /api/fleet/probe</code> (operator role) and, automatically and debounced, whenever a dashboard WebSocket connects. See <a href="HTTP_REMOTE_PROTOCOL.html#fleet-probe">HTTP Remote Protocol</a>.</p>
+
+      <h2>3b. Browser &harr; Manager (Dashboard WebSocket)</h2>
+      <p>The browser connects to the Manager at <code>/ws/dashboard</code>. Authentication is via session cookie (same as the HTTP dashboard). The Manager authenticates the session on upgrade and rejects unauthenticated connections with HTTP 401.</p>
+
+      <h3>3b.1 Message types</h3>
+      <table>
+        <thead><tr><th>type</th><th>Direction</th><th>Payload</th></tr></thead>
+        <tbody>
+          <tr><td><code>hello</code></td><td>Manager &rarr; Browser</td><td>Sent on connection: <code>user</code>, <code>role</code>. Confirms authentication.</td></tr>
+          <tr><td><code>subscribe</code></td><td>Browser &rarr; Manager</td><td><code>machine</code> (machine name, or <code>"*"</code> for all). Registers interest in events for that machine.</td></tr>
+          <tr><td><code>unsubscribe</code></td><td>Browser &rarr; Manager</td><td><code>machine</code>. Removes subscription for that machine.</td></tr>
+          <tr><td><code>query</code></td><td>Browser &rarr; Manager</td><td><code>machine</code>, <code>verb</code>, <code>reqId</code> (caller-generated), <code>fields</code> (object). Manager forwards to agent via the agent WebSocket.</td></tr>
+          <tr><td><code>ipc_result</code></td><td>Manager &rarr; Browser</td><td><code>reqId</code> (matching the browser's query), <code>result</code> (the agent's <code>query_result</code> payload). Passwords are masked before forwarding.</td></tr>
+          <tr><td><code>agent_heartbeat</code></td><td>Manager &rarr; Browser</td><td><code>machine</code>, <code>payload</code> (full heartbeat JSON). Pushed to subscribed browsers on each agent heartbeat.</td></tr>
+          <tr><td><code>agent_ack</code></td><td>Manager &rarr; Browser</td><td><code>machine</code>, <code>payload</code> (ack JSON). Pushed when agent acknowledges a command.</td></tr>
+          <tr><td><code>agent_result</code></td><td>Manager &rarr; Browser</td><td><code>machine</code>, <code>payload</code> (result JSON). Pushed when agent reports a command result.</td></tr>
+          <tr><td><code>agent_connected</code></td><td>Manager &rarr; Browser</td><td><code>machine</code>. Pushed when an agent establishes a WebSocket connection.</td></tr>
+          <tr><td><code>agent_disconnected</code></td><td>Manager &rarr; Browser</td><td><code>machine</code>. Pushed when an agent WebSocket disconnects.</td></tr>
+          <tr><td><code>ping</code> / <code>pong</code></td><td>Both</td><td>Keepalive. Manager sends WS_PING every 30s. Browser should reply with standard PONG. Stale browser (no pong in 90s) is disconnected.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>3b.2 Security model</h3>
+      <ul>
+        <li><strong>Authentication:</strong> Session cookie validated on WebSocket upgrade. Same 8-hour idle / 24-hour absolute timeout as HTTP.</li>
+        <li><strong>Authorization:</strong> <code>query</code> messages require operator role or higher. Read-only subscriptions are available to all authenticated users.</li>
+        <li><strong>Rate limiting:</strong> <code>browse_filesystem</code> is capped at 10/second per agent, <code>find_bsafe_bst</code> at 2/second, and <code>create_directory</code> at 5/second per agent.</li>
+        <li><strong>Secret masking:</strong> Fields named <code>smtpPassword</code>, <code>password</code>, <code>unc_password</code>, <code>secret</code>, <code>apiKey</code> in <code>ipc_result</code> payloads are replaced with <code>********</code> before forwarding to the browser. Set operations still accept real values.</li>
+        <li><strong>Audit logging:</strong> All mutating verbs invoked via the browser WebSocket are logged with username, machine, and verb to the manager's runtime log.</li>
+      </ul>
+
+      <h3>3.3 HTTP endpoints (fallback)</h3>
+      <ul>
+        <li><strong>POST /api/heartbeat</strong>: Body = same JSON as WebSocket heartbeat (without <code>type</code> wrapper). Manager updates <code>heartbeats[machine]</code> and, if <code>license_server_unreachable</code> is true, may queue <code>license-clear-cache</code> once per machine. The response may carry a one-shot <code>sync_status: true</code> flag for poll-only agents (see <a href="#fleet-sync">3.7 Fleet status sync</a>).</li>
+        <li><strong>GET /api/commands/pending?machine=&lt;id&gt;&amp;plan=&lt;name&gt;</strong>: Returns JSON array of pending commands for that machine/plan. Agent executes each and POSTs to <code>/api/commands/&lt;id&gt;/ack</code> and <code>/api/commands/&lt;id&gt;/result</code>.</li>
+      </ul>
+
+      <h2>4. Agent &harr; License server</h2>
+      <p>Agent (via bsafe.exe license-activate / license-refresh, or BsafeCore::LicenseActivate / LicenseRefresh) talks to the license server over HTTP.</p>
+      <ul>
+        <li><strong>POST &lt;serverUrl&gt;/api/licenses/activate</strong>: Body JSON <code>licenseKey</code>, <code>machineId</code>, <code>machineName</code>. 200 + entitlement token = success; agent writes cache. Non-200 or error body = failure; agent does not update cache; error is returned to caller (IPC message/output).</li>
+        <li><strong>POST &lt;serverUrl&gt;/api/licenses/refresh</strong>: Body JSON <code>licenseKey</code>, <code>machineId</code> (from cache). 200 = success; agent updates cache. Non-200 (e.g. 403 revoked) = failure; agent clears cache when response indicates revoked/expired so the next heartbeat reports unlicensed.</li>
+      </ul>
+      <p>When the agent cannot reach the license server (network error), it sets <code>license_server_unreachable</code> in the next heartbeat so the Manager can queue <code>license-clear-cache</code> and "remove" the agent from licensing (clear local cache) when the agent can reach the Manager but not the internet.</p>
+
+      <h3>Recovery and WinPE</h3>
+      <p>You do not need a separate token file to restore. Point the agent or recovery tools at an existing backup repo: restore, verify, browse, list, and related read-only commands do not require a license against an existing repo. On Windows PE or recovery media, use the BSAFE Recovery build (recovery mode); typical PE use is restore-only. To run backup into an existing repo from a recovery environment, use <code>--recovery-mode</code>.</p>
+
+      <h2>4b. Agent event log (<code>agent_events.jsonl</code>)</h2>
+      <p>The service writes a one-line JSON entry to <code>%ProgramData%\BSAFE\Agent\agent_events.jsonl</code> at the end of every backup, restore, gc, repack, verify, and update activity. The local GUI tails this file to populate the "Recent activity" pane. This is a strictly-append, machine-readable log; lines never span more than 1&nbsp;KB and never contain newlines inside the JSON object.</p>
+      <table>
+        <thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>time</code></td><td>string</td><td>Local-time ISO timestamp.</td></tr>
+          <tr><td><code>level</code></td><td>string</td><td><code>Success</code> (status="success"), <code>Warning</code> (status="cancelled"), <code>Error</code> (status="failure"), <code>Info</code> (others).</td></tr>
+          <tr><td><code>kind</code></td><td>string</td><td>Activity kind: <code>backup</code>, <code>restore</code>, <code>verify</code>, <code>gc</code>, <code>repack</code>, <code>update</code>, etc.</td></tr>
+          <tr><td><code>title</code></td><td>string</td><td>Short human title (e.g. "Backup completed").</td></tr>
+          <tr><td><code>detail</code></td><td>string|null</td><td>Operator-facing explanation. When <code>timedOut=true</code> the service replaces this with a clear "Backup was stopped after the service watchdog limit (Nh Mm Ss)..." sentence so the UI never shows a stale or misleading mid-run WARN as the apparent failure reason.</td></tr>
+          <tr><td><code>repoPath</code></td><td>string|null</td><td>Repo path the activity targeted.</td></tr>
+          <tr><td><code>planName</code></td><td>string|null</td><td>Plan name, when applicable.</td></tr>
+          <tr><td><code>exitCode</code></td><td>integer</td><td>Process exit code from <code>bsafe.exe</code>. <code>0</code>=success, <code>124</code>=watchdog timeout, <code>130</code>=cancelled (user or service-side stall kill), other=engine error.</td></tr>
+          <tr><td><code>timedOut</code></td><td>boolean</td><td>True when the service killed the child because it hit either the absolute 24h ceiling or the dynamic no-progress watchdog (see below). Always written; clients should branch on this rather than guessing from the exit code.</td></tr>
+          <tr><td><code>elapsedSec</code></td><td>integer</td><td>Wall-clock seconds the activity ran. Useful for the UI to render "ran for 6h 0m" without re-parsing telemetry.</td></tr>
+          <tr><td><code>outputExcerpt</code></td><td>string|null</td><td>Tail of the combined stdout+stderr (up to ~520 chars on failure, ~320 chars on success). Used by the GUI's expand-detail view. Single-line, JSON-escaped.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Service-side backup watchdog</h3>
+      <p>The service runs <code>bsafe.exe backup</code> under two complementary watchdogs:</p>
+      <ul>
+        <li><strong>Absolute timeout</strong> (24 hours, hard ceiling). Prevents a runaway forever-stuck process. Configurable only at compile time via <code>kBackupAbsoluteTimeoutMs</code> in <code>bsafe_service\src\service_main.cpp</code>.</li>
+        <li><strong>No-progress watchdog</strong> (60 minutes default). Once the engine has entered a monitored work phase, the service tracks the high-water mark of <code>currentBytes</code> coming back on PROGRESS lines. If that high-water mark does not advance for the configured window, the child is killed and the result is reported with <code>timedOut=true</code> in <code>agent_events.jsonl</code>, plus an audit line such as <code>scheduler: backup made no PROGRESS for 60 min on plan=X; killed (no-progress watchdog).</code> in <code>service_audit.log</code>. The previous 6&nbsp;hour absolute limit incorrectly killed slow-but-working incremental backups on degraded SMB / UNC links; the new design only kills on actual hangs.</li>
+      </ul>
+      <p>When the no-progress watchdog fires the child exits with code 130, but the service overrides <code>cancelled=false</code> and <code>timedOut=true</code> for reporting so the UI shows "timed out" rather than "user cancelled".</p>
+
+      <h4>Monitored work phases (backup vs retention)</h4>
+      <p>The watchdog treats two families of telemetry phase as "active monitored work":</p>
+      <ul>
+        <li><strong>Backup data phases</strong> (e.g. <code>ntfs_*</code>, <code>disk_*</code>, <code>smb_*</code>).</li>
+        <li><strong>Retention phases</strong>: <code>gc_lock</code>, <code>gc_scan</code>, <code>gc_liveset</code>, <code>gc_index</code>, <code>gc_packs</code>, <code>gc_manifests</code>, <code>gc_finalize</code>, and the equivalent <code>repack_*</code> family.</li>
+      </ul>
+      <p>Retention used to run completely dark: <code>gc</code> / <code>repack</code> emitted no PHASE / PROGRESS lines, so a long GC on a slow or SMB-backed repo looked identical to a hung process. GC and repack now emit these phases plus a throttled PROGRESS heartbeat, and the service forces <code>--telemetry</code> for both. Consequences:</p>
+      <ul>
+        <li><code>gc</code> and <code>repack</code> operations get a no-progress watchdog (the snapshot-stall pre-data guard is disabled for them). The first <code>gc_*</code> phase latches "monitored work reached" almost immediately, so the pre-data stall guard never fires on a healthy long GC.</li>
+        <li>A genuinely wedged retention run (no heartbeat for the no-progress window) is killed promptly instead of sitting until the 2&nbsp;hour operation timeout.</li>
+        <li>Because a hard kill would orphan <code>repo.lock</code> / <code>bsafe.bst.lock</code>, GC is also cooperatively cancellable and aborts cleanly before its atomic index swap. See <a href="../bsafe/RETENTION_AND_GC.html">Retention and GC</a>.</li>
+      </ul>
+
+      <h3>Backup failure summarization (stderr noise filter)</h3>
+      <p>When a backup fails, the service summarizes the cause by scanning <code>bsafe.exe</code> stderr for the first meaningful error line. The following <code>WARN [backup]</code> messages are explicitly classified as <em>recoverable noise</em> and skipped by the summarizer so that the actual fatal cause (timeout, SMB write error, etc.) wins:</p>
+      <ul>
+        <li><code>WARN [backup] machine details: save to repo failed</code> / <code>capture failed</code> (best-effort write to <code>bsafe.bst</code>; backup is independent)</li>
+        <li><code>WARN [backup] Could not persist backup excludes to bsafe.bst</code> (same)</li>
+        <li><code>WARN [backup] USN: ... Falling back ...</code> (recoverable fallback to full enumeration)</li>
+        <li><code>WARN [backup] vss: post-backup snapshot delete failed</code> / <code>vss: post-backup resumed snapshot delete failed</code> (housekeeping)</li>
+        <li><code>WARN [backup] pe-drivers: ...</code> (informational driver capture)</li>
+        <li><code>WARN [backup] Could not read volume bitmap</code> / <code>Bitmap cache save failed</code> (recoverable bitmap caching)</li>
+        <li><code>WARN [backup] Snapshot ReadFile took ...</code> / <code>PackStore::Put took ...</code> (slow-link samples; informational only)</li>
+        <li><code>WARNING: Literal --password on the command line is visible</code> (security advisory; not a failure)</li>
+      </ul>
+      <p>Any other stderr line is eligible as the failure summary.</p>
+
+      <h2>5. Consistency rules</h2>
+      <ol>
+        <li><strong>License server is the authority.</strong> Agent cache and Manager display are derived state.</li>
+        <li><strong>Activation/refresh failures must be visible in the Local GUI.</strong> Use IPC response <code>message</code> and <code>output</code> (e.g. first line of output) so the user sees the real error, not a generic "invalid".</li>
+        <li><strong>Manager never invents license state.</strong> It only stores and displays what the agent sent in the last heartbeat.</li>
+        <li><strong>Agent heartbeat license fields</strong> are built from the agent's cached policy (license_status). If the cache was cleared (by refresh failure with revoked/expired, or by license-clear-cache command), the next heartbeat reports <code>licensed: false</code>.</li>
+      </ol>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

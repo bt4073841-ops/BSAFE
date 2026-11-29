@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE Agent UI map</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../README.html">Docs home</a> / <a href="index.html">User docs</a> / BSAFE Agent UI map</div>
+      <h1>BSAFE Agent UI map</h1>
+      <p class="lead">The desktop app is <strong>BSAFE Agent</strong> (<code>bsafe_ui.exe</code>): window title and Start Menu shortcut use that name. Older docs may say &quot;Configurator&quot; for the same program. The UI is built in code (not separate XAML tabs). Use this page when other docs mention old labels such as &quot;Plans&quot;, &quot;Output&quot;, or a &quot;Service&quot; tab.</p>
+
+      <h2>At startup</h2>
+      <p>There is <strong>no</strong> separate home or dashboard screen. After launch the app opens the <strong>Backup</strong> section on <strong>Choose Backup Action</strong> (Destination / Plan / List cards). If a backup or restore is already in progress, the app may switch to <strong>Backup</strong> or <strong>Recover</strong> automatically.</p>
+      <figure class="doc-screenshot">
+        <img src="images/agent-backup-landing.png" alt="Choose Backup Action screen with three cards: Destination, Plan, List" loading="lazy">
+        <figcaption>Startup view: <strong>Choose Backup Action</strong> under <strong>Backup</strong>.</figcaption>
+      </figure>
+
+      <h2>Top navigation (main sections)</h2>
+      <p>Left to right under the banner:</p>
+      <ol>
+        <li><strong>Backup</strong> (internal key <code>plans</code>)</li>
+        <li><strong>Recover</strong></li>
+        <li><strong>Reports</strong> (email reporting and scheduler catch-up settings)</li>
+        <li><strong>Manage</strong> (internal key <code>licensing</code>): fleet manager (removed) URL and <strong>Connection Key</strong> (stored as <code>ManagerApiKey</code> in the registry; same secret as <code>set-server --api-key</code>)</li>
+        <li><strong>License</strong> (internal key <code>license</code>): licensing server and license key</li>
+        <li><strong>Logs</strong> (internal key <code>output</code>)</li>
+        <li><strong>About</strong></li>
+      </ol>
+      <p>There is <strong>no</strong> separate &quot;Dashboard&quot;, &quot;Plans&quot;, &quot;Updates&quot;, &quot;Manager&quot;, &quot;Output&quot;, or &quot;Service&quot; tab in the current UI.</p>
+
+      <h2>Header and service control</h2>
+      <ul>
+        <li><strong>License / Managed</strong> badges may appear on the right when entitlement or Manager join state is known.</li>
+        <li>If the BSAFE Windows service is not running, a <strong>feedback strip</strong> can appear under the header with a short message and a <strong>Start service</strong> button (runs <code>sc start BSAFEService</code> elevated).</li>
+      </ul>
+
+      <h2>Backup</h2>
+      <p>Landing title: <strong>Choose Backup Action</strong>. Three cards:</p>
+      <ul>
+        <li><strong>Destination</strong> → <strong>Manage Locations</strong>: add, edit, test, and delete saved backup folders (repos). Fields: <strong>Name</strong>, <strong>Path</strong> (with <strong>Browse</strong>), <strong>Username</strong> / <strong>Password</strong> for UNC, <strong>Test read/write</strong>, <strong>Save</strong>, <strong>Delete</strong>.</li>
+        <li><strong>Plan</strong> → <strong>Create or Edit Plan</strong>: destination, plan name, <strong>Plan Type</strong> (<code>incremental</code> or <code>bare_metal</code>), <strong>Keep Days</strong>, <strong>Encrypt backup (AES-256-GCM at rest)</strong> and encryption password (Credential Manager), <strong>Include transient OS files…</strong>, <strong>Volumes and Disks</strong> (dropdown + <strong>Add</strong> / <strong>Remove</strong>), schedule. Buttons: <strong>Run Plan</strong>, <strong>Save</strong>.</li>
+        <li><strong>List</strong> → <strong>Backup Plans</strong>: <strong>Refresh</strong>; row actions <strong>Run backup</strong>, <strong>Edit plan</strong>, <strong>Delete plan</strong>.</li>
+      </ul>
+      <p>Destinations, sources, encryption, and the Recover <strong>Repo browser</strong> are described in more detail in <a href="USER_LOCAL_APP_PLANS.html#destinations">Backup and plans</a>.</p>
+      <h3>Plan editor and Backup Plans list</h3>
+      <p>These views open from the <strong>Plan</strong> card (<strong>Create or Edit Plan</strong>) or the <strong>List</strong> card (<strong>Backup Plans</strong>). They are not shown on first launch.</p>
+      <figure class="doc-screenshot">
+        <img src="images/agent-backup-tab.png" alt="BSAFE Agent Create or Edit Plan or Backup Plans list" loading="lazy">
+        <figcaption>Example: plan form or <strong>Backup Plans</strong> grid (<code>agent-backup-tab.png</code>). Capture manually after opening <strong>Plan</strong> or <strong>List</strong>; see <a href="images/README.md"><code>images/README.md</code></a>.</figcaption>
+      </figure>
+
+      <h2>Recover</h2>
+      <p>Step-based recovery: choose an action, point at the backup, pick a snapshot, then browse files, restore to a virtual disk image, or bare metal. Breadcrumb text at the top of the section changes with the step. Explorer right-click recover permission (no snapshot list yet) is a separate add-on: <a href="USER_FLASHBACK.html">BSAFE Flashback</a>.</p>
+      <ul>
+        <li><strong>Choose Recovery Action</strong> includes <strong>Browse Files</strong> (open the <strong>Repo browser</strong> window on a snapshot), image restore, and bare metal flows.</li>
+        <li><strong>Browse for bsafe.bst…</strong> / manifest: repo root or a <code>.bsm</code> / <code>.bdm</code> file; <strong>Backup folder (repo root)</strong> shows the resolved path. Optional SMB user/password for UNC.</li>
+        <li><strong>Decryption password (for encrypted backup locations):</strong> shown when the repo is encrypted; required for listing and file browse.</li>
+        <li>After snapshots load: the list shows <strong>Source size</strong> (protected volume or disk extent total) and <strong>Backup size</strong> (data stored in packs for that restore point). Primary button <strong>Open Browser</strong> (volume snapshot) or <strong>Select Volume to Open</strong> (disk snapshot) for Browse Files.</li>
+        <li>For a disk snapshot, the volume picker lists each embedded volume with the same two size columns before opening the repo browser for that <code>.bsm</code>.</li>
+        <li><strong>Repo browser</strong> (separate window): title bar <strong>Repo browser</strong>; <strong>← Up</strong>, path field, <strong>Filter</strong>, list, <strong>Save selected to folder…</strong>.</li>
+      </ul>
+      <figure class="doc-screenshot">
+        <img src="images/agent-recover-landing.png" alt="BSAFE Agent Recover section landing" loading="lazy">
+        <figcaption><strong>Recover</strong> landing (included in <code>tools/capture_bsafe_agent_screenshots.py</code> output).</figcaption>
+      </figure>
+
+      <h2>Reports</h2>
+      <p>When you open <strong>Reports</strong> from the top bar, the first view is <strong>Configure Reporting</strong> (this is only inside Reports, not the app startup screen). Cards:</p>
+      <ul>
+        <li><strong>Connection Settings</strong>: email To/From, SMTP host/port/TLS, authentication (<strong>Password</strong> or <strong>OAuth2 (M365 / Google)</strong> with provider, client ID, client secret, and tenant ID for Microsoft 365), <strong>Save</strong> / <strong>Clear</strong> / <strong>Test</strong>; <strong>Scheduler catch-up grace window</strong> with <strong>Save Scheduler</strong> / <strong>Reload Scheduler</strong>.</li>
+        <li><strong>Report Selections</strong>: checkboxes for backup success, failure, configuration changes, updates available, plan added, plan deleted, plan updated, and license expiring soon (within 30 days); <strong>Save</strong> / <strong>Clear All</strong>.</li>
+      </ul>
+      <figure class="doc-screenshot">
+        <img src="images/agent-reports-tab.png" alt="BSAFE Agent Reports Configure Reporting" loading="lazy">
+        <figcaption><strong>Reports</strong>: Configure Reporting.</figcaption>
+      </figure>
+
+      <h2>Manage (Manager and recovery kit)</h2>
+      <p>Section title: <strong>Manage</strong>. The screen has two topic areas in one scroll:</p>
+      <ol>
+        <li><strong>fleet manager (removed) connection:</strong> <strong>Manager URL</strong>, <strong>Connection Key</strong>, and <strong>Manager HTTPS / TLS</strong> (checkbox to skip TLS verification when the Manager uses HTTPS with a self-signed certificate, a private CA, or another cert Windows does not trust; common on internal networks). The checkbox state is loaded from <code>HKLM\SOFTWARE\bsafe\Config\ManagerSkipCertVerify</code> when status refreshes (for example after install or Save). Buttons: <strong>Save</strong>, <strong>Test Connection</strong>, <strong>Clear</strong>.</li>
+        <li><strong>Recovery kit and offline escrow:</strong> short explanation, path <code>%ProgramData%\BSAFE\Agent\Escrow</code>, status lines for the default backup repo / encryption / stored repo passphrase, buttons <strong>Export recovery kit</strong>, <strong>Create escrow file</strong>, <strong>Open escrow folder</strong>. Requires an active license for export and escrow create. Escrow create is enabled only when the repo is encrypted at rest and this agent has a stored repo passphrase. Details: <a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a>.</li>
+      </ol>
+      <p>The Agent MSI setup wizard shows the same Manager URL, connection key, and TLS skip option on the management step for both new installs and upgrades (when you choose Upgrade).</p>
+      <figure class="doc-screenshot">
+        <img src="images/agent-manage-tab.png" alt="BSAFE Agent Manage section" loading="lazy">
+        <figcaption><strong>Manage</strong>: primary controls are Manager URL and Connection Key; recovery kit and escrow appear on the same tab below (layout may vary by version).</figcaption>
+      </figure>
+
+      <h2>License (licensing server)</h2>
+      <p>Section title: <strong>License</strong>. Fields: <strong>License server URL</strong>, <strong>License Key</strong> (format <code>BSAFE-...</code>), <strong>Do not verify cert</strong> (shown only when <code>HKLM\SOFTWARE\bsafe\Config</code> <code>ShowLicenseDontVerifyCert</code> is non-zero; restart the app after changing). Buttons: <strong>Activate</strong>, <strong>Refresh</strong>, <strong>Status</strong>, <strong>Clear Cache</strong>.</p>
+      <p>Manager Connection Keys are <strong>not</strong> entered on this screen; use <strong>Manage</strong>.</p>
+      <figure class="doc-screenshot">
+        <img src="images/agent-license-tab.png" alt="BSAFE Agent License section" loading="lazy">
+        <figcaption><strong>License</strong>: server URL and key.</figcaption>
+      </figure>
+
+      <h2>Logs</h2>
+      <p>Section title: <strong>Logs</strong>. Buttons: <strong>Status</strong> (runs a service status check and appends output), <strong>Clear</strong> (clears the log view). Large scrollable text area shows timestamped lines.</p>
+      <figure class="doc-screenshot">
+        <img src="images/agent-logs-tab.png" alt="BSAFE Agent Logs section" loading="lazy">
+        <figcaption><strong>Logs</strong>.</figcaption>
+      </figure>
+
+      <h2>About</h2>
+      <p>Version text, <strong>Check for updates</strong>, optional <strong>Update now</strong>, support links, <strong>Open Portal</strong>.</p>
+      <figure class="doc-screenshot">
+        <img src="images/agent-about-tab.png" alt="BSAFE Agent About section" loading="lazy">
+        <figcaption><strong>About</strong>.</figcaption>
+      </figure>
+
+      <h2>Windows service name</h2>
+      <p>The installed service is <strong>BSAFEService</strong>. You can also start or stop it from <strong>services.msc</strong> or an elevated command prompt (<code>sc query BSAFEService</code>).</p>
+
+      <h2>Next steps</h2>
+      <ul>
+        <li><a href="USER_GETTING_STARTED.html">Getting started</a></li>
+        <li><a href="USER_LOCAL_APP_LICENSING.html">License tab workflows</a></li>
+        <li><a href="USER_LOCAL_APP_PLANS.html">Backup and plans</a></li>
+        <li><a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a></li>
+        <li><a href="USER_MANAGER_RECOVER_REMOTE.html">Manager recover and remote browsing</a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

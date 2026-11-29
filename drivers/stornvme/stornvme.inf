@@ -1,0 +1,48 @@
+; stornvme.inf - Microsoft Standard NVM Express Controller
+; Bundled with BSAFE DHR for offline driver injection.
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = SCSIAdapter
+ClassGuid   = {4D36E97B-E325-11CE-BFC1-08002BE10318}
+Provider    = %MSFT%
+DriverVer   = 06/21/2006,10.0.0.0
+CatalogFile = stornvme.cat
+
+[Manufacturer]
+%MSFT% = MSFT_Models,NTamd64,NTarm64
+
+[MSFT_Models.NTamd64]
+%stornvme.DeviceDesc% = stornvme_Inst, PCI\CC_010802
+%stornvme.DeviceDesc% = stornvme_Inst, PCI\VEN_144D&CC_010802
+%stornvme.DeviceDesc% = stornvme_Inst, PCI\VEN_8086&CC_010802
+%stornvme.DeviceDesc% = stornvme_Inst, PCI\VEN_1B4B&CC_010802
+%stornvme.DeviceDesc% = stornvme_Inst, PCI\VEN_1C5C&CC_010802
+%stornvme.DeviceDesc% = stornvme_Inst, PCI\VEN_1D97&CC_010802
+%stornvme.DeviceDesc% = stornvme_Inst, PCI\VEN_15B7&CC_010802
+%stornvme.DeviceDesc% = stornvme_Inst, PCI\VEN_1179&CC_010802
+%stornvme.DeviceDesc% = stornvme_Inst, PCI\VEN_126F&CC_010802
+%stornvme.DeviceDesc% = stornvme_Inst, PCI\VEN_1987&CC_010802
+%stornvme.DeviceDesc% = stornvme_Inst, PCI\VEN_1E0F&CC_010802
+
+[MSFT_Models.NTarm64]
+%stornvme.DeviceDesc% = stornvme_Inst, PCI\CC_010802
+
+[stornvme_Inst]
+CopyFiles = @stornvme.sys
+
+[stornvme_Inst.Services]
+AddService = stornvme, 0x00000002, stornvme_Service_Inst
+
+[stornvme_Service_Inst]
+DisplayName    = %stornvme.SVCDESC%
+ServiceType    = 1
+StartType      = 0
+ErrorControl   = 3
+ServiceBinary  = %12%\stornvme.sys
+LoadOrderGroup = SCSI Miniport
+
+[Strings]
+MSFT = "Microsoft"
+stornvme.DeviceDesc = "Standard NVM Express Controller"
+stornvme.SVCDESC = "Microsoft Standard NVM Express Driver"

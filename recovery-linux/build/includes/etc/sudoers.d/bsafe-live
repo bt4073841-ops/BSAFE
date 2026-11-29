@@ -1,0 +1,2 @@
+# BSAFE recovery live: console and diagnostics without password prompts.
+user ALL=(ALL) NOPASSWD: ALL

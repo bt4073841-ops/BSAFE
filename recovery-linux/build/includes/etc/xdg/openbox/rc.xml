@@ -1,0 +1,227 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  BSAFE recovery live: Openbox rc.xml.
+
+  The recovery shell is an undecorated fullscreen kiosk: WebKit first, then
+  Chromium / Firefox / Epiphany fallbacks. No URL bar from first paint, no
+  F11 / Ctrl+L / Ctrl+T escape.
+
+  - Theme "Bsafe" stays for any decorated helper windows (themerc at
+    /usr/share/themes/Bsafe/). Capture-float keeps a title bar.
+  - applications blocks pin every known kiosk shell to decor=no, fullscreen=yes.
+    The USB screenshot float stays decorated and not fullscreen.
+  - keyboard blocks browser escape shortcuts (F11, F12, Ctrl+L, Ctrl+T,
+    Ctrl+W, Ctrl+N, Ctrl+R, Ctrl+Shift+I, Ctrl+Shift+R, Ctrl+H, Ctrl+J,
+    Ctrl+D, Ctrl+P, Alt+Home/Left/Right, Alt+F4) so the user cannot open the
+    URL bar, dev tools, history, downloads, print, or quit the kiosk.
+-->
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+
+  <theme>
+    <name>Bsafe</name>
+    <!-- titleLayout LIMC: label, iconify, maximize, close. Drop the leading "N" (app icon)
+         because Cog / Chromium app mode / Epiphany often draw a generic / wrong pixmap
+         there, which spoils the WinPE-style chrome. -->
+    <titleLayout>LIMC</titleLayout>
+    <keepBorder>no</keepBorder>
+    <animateIconify>no</animateIconify>
+  </theme>
+
+  <focus>
+    <focusNew>yes</focusNew>
+    <followMouse>no</followMouse>
+    <focusLast>yes</focusLast>
+    <underMouse>no</underMouse>
+    <focusDelay>0</focusDelay>
+    <raiseOnFocus>no</raiseOnFocus>
+  </focus>
+
+  <placement>
+    <policy>Smart</policy>
+    <center>yes</center>
+    <monitor>Active</monitor>
+    <primaryMonitor>1</primaryMonitor>
+  </placement>
+
+  <desktops>
+    <number>1</number>
+    <firstdesk>1</firstdesk>
+    <names>
+      <name>BSAFE</name>
+    </names>
+    <popupTime>0</popupTime>
+  </desktops>
+
+  <resize>
+    <drawContents>no</drawContents>
+    <popupShow>Never</popupShow>
+  </resize>
+
+  <margins>
+    <top>0</top>
+    <bottom>0</bottom>
+    <left>0</left>
+    <right>0</right>
+  </margins>
+
+  <!--
+    Per-application rules. <application> blocks are matched as the window
+    maps and the <decor>/<position> hints are applied BEFORE the first
+    frame is presented, so users never see the browser's own URL bar
+    between launch and the WinPE-style window taking over.
+
+    decor=no and fullscreen=yes make the recovery UI fill the screen.
+    Capture-float stays decorated and above the kiosk.
+  -->
+  <applications>
+
+    <!-- bsafe-kiosk-shell (primary): Python + GTK3 + WebKit2GTK kiosk window.
+         WM_CLASS is "bsafe-kiosk" / "BSAFEKiosk" (set in the script via
+         Gtk.Window.set_wmclass). -->
+    <application class="bsafe-kiosk">
+      <decor>no</decor>
+      <fullscreen>yes</fullscreen>
+      <maximized>yes</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <focus>yes</focus>
+      <layer>normal</layer>
+    </application>
+    <application class="BSAFEKiosk">
+      <decor>no</decor>
+      <fullscreen>yes</fullscreen>
+      <maximized>yes</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <focus>yes</focus>
+      <layer>normal</layer>
+    </application>
+
+    <!-- USB screenshot float: always above recovery UI dialogs (top-right). -->
+    <application class="bsafe-capture-float">
+      <decor>yes</decor>
+      <fullscreen>no</fullscreen>
+      <maximized>no</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <focus>no</focus>
+      <layer>above</layer>
+    </application>
+    <application class="BSAFECapture">
+      <decor>yes</decor>
+      <fullscreen>no</fullscreen>
+      <maximized>no</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <focus>no</focus>
+      <layer>above</layer>
+    </application>
+
+    <!-- Chromium / Chrome / Google Chrome variants. class is "Chromium" or
+         "chromium-browser" or "Google-chrome" depending on packaging.
+         Chromium app/kiosk mode (single page, no URL bar / tab strip) is what
+         bsafe-openbox-autostart actually launches; this rule keeps that
+         window fullscreen if it ever drifts. -->
+    <application class="Chromium*">
+      <decor>no</decor>
+      <fullscreen>yes</fullscreen>
+      <maximized>yes</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <focus>yes</focus>
+      <layer>normal</layer>
+    </application>
+    <application class="chromium-browser">
+      <decor>no</decor>
+      <fullscreen>yes</fullscreen>
+      <maximized>yes</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <focus>yes</focus>
+    </application>
+    <application class="Google-chrome*">
+      <decor>no</decor>
+      <fullscreen>yes</fullscreen>
+      <maximized>yes</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <focus>yes</focus>
+    </application>
+
+    <!-- Firefox kiosk fallback. Real .deb only; userChrome.css hides toolbars. -->
+    <application class="Firefox*">
+      <decor>no</decor>
+      <fullscreen>yes</fullscreen>
+      <maximized>yes</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <focus>yes</focus>
+    </application>
+
+    <!-- Epiphany / GNOME Web fallback: fullscreen so leftover chrome is less visible. -->
+    <application class="Epiphany*">
+      <decor>no</decor>
+      <fullscreen>yes</fullscreen>
+      <maximized>yes</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <focus>yes</focus>
+    </application>
+    <application class="org.gnome.Epiphany*">
+      <decor>no</decor>
+      <fullscreen>yes</fullscreen>
+      <maximized>yes</maximized>
+      <skip_pager>yes</skip_pager>
+      <skip_taskbar>yes</skip_taskbar>
+      <focus>yes</focus>
+    </application>
+
+  </applications>
+
+  <keyboard>
+    <chainQuitKey>C-g</chainQuitKey>
+
+    <!--
+      Block kiosk-escape shortcuts. An empty <keybind> with no <action>
+      makes Openbox swallow the key combo so it never reaches the focused
+      browser. This stops users from popping the URL bar (Ctrl+L), opening
+      a new tab/window (Ctrl+T, Ctrl+N, Ctrl+Shift+N), reloading or going
+      back/forward (Ctrl+R, Alt+Left/Right, Alt+Home), opening dev tools
+      (F12, Ctrl+Shift+I/J), toggling fullscreen (F11), or quitting
+      (Alt+F4, Ctrl+Q, Ctrl+W).
+    -->
+    <keybind key="F11"/>
+    <keybind key="F12"/>
+    <keybind key="C-l"/>
+    <keybind key="C-t"/>
+    <keybind key="C-w"/>
+    <keybind key="C-n"/>
+    <keybind key="C-S-n"/>
+    <keybind key="C-r"/>
+    <keybind key="C-S-r"/>
+    <keybind key="C-S-i"/>
+    <keybind key="C-S-j"/>
+    <keybind key="C-h"/>
+    <keybind key="C-j"/>
+    <keybind key="C-d"/>
+    <keybind key="C-p"/>
+    <keybind key="C-q"/>
+    <keybind key="C-o"/>
+    <keybind key="C-u"/>
+    <keybind key="C-S-o"/>
+    <keybind key="C-S-w"/>
+    <keybind key="C-S-t"/>
+    <keybind key="A-F4"/>
+    <keybind key="A-Home"/>
+    <keybind key="A-Left"/>
+    <keybind key="A-Right"/>
+  </keyboard>
+
+  <mouse>
+    <dragThreshold>1</dragThreshold>
+    <doubleClickTime>200</doubleClickTime>
+    <screenEdgeWarpTime>0</screenEdgeWarpTime>
+    <screenEdgeWarpMouse>false</screenEdgeWarpMouse>
+  </mouse>
+
+</openbox_config>

@@ -1,0 +1,17 @@
+# BSAFE recovery: dark theme (closest to WinPE recovery shell; 16-color ncurses).
+use_colors = ON
+use_shadow = ON
+use_ascii = OFF
+screen_color = (LIGHTGRAY,BLACK,OFF)
+shadow_color = (BLACK,BLACK,OFF)
+dialog_color = (WHITE,BLACK,OFF)
+title_color = (WHITE,BLUE,ON)
+border_color = (BLUE,BLACK,OFF)
+button_active_color = (WHITE,RED,ON)
+button_inactive_color = (WHITE,BLUE,OFF)
+button_key_active_color = (YELLOW,RED,ON)
+button_key_inactive_color = (YELLOW,BLUE,OFF)
+tag_key_selected_color = (YELLOW,BLUE,ON)
+tag_key_unselected_color = (CYAN,BLUE,OFF)
+item_selected_color = (WHITE,BLUE,ON)
+item_unselected_color = (LIGHTGRAY,BLACK,OFF)

@@ -1,0 +1,129 @@
+<html>
+<head>
+<meta http-equiv="x-ua-compatible" content="ie=9" />
+<title>BSAFE Recovery</title>
+<HTA:APPLICATION
+  id="BsafePeSplash"
+  applicationname="BSAFE Recovery"
+  border="none"
+  caption="no"
+  innerBorder="no"
+  maximizebutton="no"
+  minimizebutton="no"
+  sysmenu="no"
+  showintaskbar="no"
+  singleinstance="yes"
+  scroll="no"
+/>
+<style type="text/css">
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #101224;
+  }
+  body {
+    font-family: "Segoe UI", Tahoma, sans-serif;
+    color: #e4e9f4;
+  }
+  /* Full-screen curtain: Trident often leaves black outside the document; #veil paints the whole client in brand color. */
+  #veil {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 0;
+    background: #101224;
+    margin: 0;
+    padding: 0;
+  }
+  .footer {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1;
+    padding: 10px 12px 14px;
+    text-align: center;
+    background: #101224;
+    border-top: 1px solid #4a5688;
+  }
+  .main { font-size: 15px; font-weight: 600; }
+  .sub { font-size: 12px; margin-top: 5px; color: #a8b0c8; }
+  .hint { font-size: 11px; margin-top: 6px; color: #7a849e; }
+</style>
+<script language="JScript">
+/* Resize before first paint where possible so the desktop is covered immediately. */
+try {
+  window.resizeTo(screen.availWidth, screen.availHeight);
+  window.moveTo(0, 0);
+} catch (e0) {}
+</script>
+<script language="JScript">
+var shell = new ActiveXObject("WScript.Shell");
+var fso = new ActiveXObject("Scripting.FileSystemObject");
+var donePath = shell.ExpandEnvironmentStrings("%SystemRoot%\\Temp\\BSAFE_wpeinit.done");
+var t0 = new Date().getTime();
+var maxMs = 300000;
+var tickCount = 0;
+
+function coverWorkArea() {
+  try {
+    var w = screen.availWidth;
+    var h = screen.availHeight;
+    window.resizeTo(w, h);
+    window.moveTo(0, 0);
+    var veil = document.getElementById("veil");
+    if (veil) {
+      veil.style.width = w + "px";
+      veil.style.height = h + "px";
+    }
+    try { window.focus(); } catch (e2) {}
+  } catch (e) {}
+}
+
+function tick() {
+  try {
+    tickCount++;
+    if (tickCount % 10 === 0) {
+      try { window.focus(); } catch (e1) {}
+    }
+    if (fso.FileExists(donePath)) {
+      window.close();
+      return;
+    }
+    if ((new Date().getTime() - t0) > maxMs) {
+      window.close();
+      return;
+    }
+  } catch (e) {}
+  window.setTimeout(tick, 200);
+}
+
+var pulseStep = 0;
+function pulse() {
+  var el = document.getElementById("busy");
+  if (el) {
+    pulseStep = (pulseStep + 1) % 4;
+    var s = "Starting";
+    for (var i = 0; i <= pulseStep; i++) s += ".";
+    el.innerText = s;
+  }
+  window.setTimeout(pulse, 420);
+}
+
+window.onload = function () {
+  coverWorkArea();
+  tick();
+  pulse();
+};
+</script>
+</head>
+<body scroll="no" bgcolor="#101224">
+  <div id="veil"></div>
+  <div class="footer">
+    <div class="main">BSAFE Recovery</div>
+    <div class="sub">Preparing storage and wired networking, then starting recovery</div>
+    <div id="busy" class="hint">Starting</div>
+  </div>
+</body>
+</html>

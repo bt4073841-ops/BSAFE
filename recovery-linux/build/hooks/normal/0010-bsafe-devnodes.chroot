@@ -1,0 +1,40 @@
+#!/bin/bash
+# WSL / live-build: mount devpts and bind /dev before chroot apt (posix_openpt fails otherwise).
+set -e
+CHROOT="${2:-chroot}"
+[ -d "$CHROOT" ] || CHROOT="$(pwd)/chroot"
+[ -d "$CHROOT" ] || exit 0
+
+mkdir -p "$CHROOT/dev/pts" "$CHROOT/proc" "$CHROOT/sys" "$CHROOT/run"
+
+_ensure_devnode() {
+  local path="$1" type="$2" major="$3" minor="$4" mode="$5"
+  if [ -e "$path" ]; then
+    return 0
+  fi
+  rm -f "$path" 2>/dev/null || true
+  mknod -m "$mode" "$path" "$type" "$major" "$minor" 2>/dev/null || true
+}
+
+_ensure_devnode "$CHROOT/dev/null" c 1 3 666
+_ensure_devnode "$CHROOT/dev/zero" c 1 5 666
+_ensure_devnode "$CHROOT/dev/random" c 1 8 644
+_ensure_devnode "$CHROOT/dev/urandom" c 1 9 644
+_ensure_devnode "$CHROOT/dev/tty" c 5 0 666
+_ensure_devnode "$CHROOT/dev/ptmx" c 5 2 666
+
+if ! mountpoint -q "$CHROOT/dev" 2>/dev/null; then
+  mount --bind /dev "$CHROOT/dev" 2>/dev/null || true
+fi
+if ! mountpoint -q "$CHROOT/dev/pts" 2>/dev/null; then
+  mount -t devpts devpts "$CHROOT/dev/pts" -o newinstance,ptmxmode=0666,mode=0620 2>/dev/null || \
+    mount -t devpts devpts "$CHROOT/dev/pts" 2>/dev/null || true
+fi
+if ! mountpoint -q "$CHROOT/proc" 2>/dev/null; then
+  mount -t proc proc "$CHROOT/proc" 2>/dev/null || true
+fi
+if ! mountpoint -q "$CHROOT/sys" 2>/dev/null; then
+  mount -t sysfs sysfs "$CHROOT/sys" 2>/dev/null || true
+fi
+
+exit 0

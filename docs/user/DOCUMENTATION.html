@@ -1,0 +1,1195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BSAFE - Documentation</title>
+  <link rel="stylesheet" href="../style.css">
+  <style>
+    :root {
+      --bg: #1a1b26;
+      --bg-surface: #24283b;
+      --bg-code: #1e2030;
+      --text: #c0caf5;
+      --text-muted: #9aa5ce;
+      --heading: #7aa2f7;
+      --accent: #bb9af7;
+      --link: #7dcfff;
+      --link-hover: #b4f9f8;
+      --border: #3b4261;
+      --table-header: #1f2335;
+      --table-stripe: #1e2030;
+      --green: #9ece6a;
+      --yellow: #e0af68;
+      --red: #f7768e;
+      --code-text: #a9b1d6;
+    }
+    * { box-sizing: border-box; }
+    html { font-size: 16px; }
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      line-height: 1.65;
+      color: var(--text);
+      background: transparent;
+      margin: 0;
+      padding: 0;
+    }
+    .wrapper {
+      max-width: 56rem;
+      margin: 0 auto;
+      padding: 2rem 2.5rem 4rem;
+      background: var(--bg-surface);
+      min-height: 100vh;
+      box-shadow: 0 0 40px rgba(0,0,0,.4);
+    }
+    h1 {
+      font-size: 2rem;
+      color: var(--accent);
+      border-bottom: 2px solid var(--accent);
+      padding-bottom: .4rem;
+      margin-top: 0;
+    }
+    h2 {
+      font-size: 1.4rem;
+      color: var(--heading);
+      margin-top: 2.5rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: .3rem;
+    }
+    h3 {
+      font-size: 1.1rem;
+      color: var(--accent);
+      margin-top: 1.5rem;
+    }
+    h4 { font-size: 1rem; color: var(--text-muted); margin-top: 1.25rem; }
+    p { margin: .6rem 0; }
+    ul, ol { margin: .5rem 0; padding-left: 1.5rem; }
+    li { margin: .3rem 0; }
+    a { color: var(--link); text-decoration: none; }
+    a:hover { color: var(--link-hover); text-decoration: underline; }
+    strong { color: #e0e0e0; font-weight: 600; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: .75rem 0;
+      font-size: 0.92rem;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: .45rem .7rem;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: var(--table-header); color: var(--heading); font-weight: 600; }
+    tr:nth-child(even) td { background: var(--table-stripe); }
+    pre, code {
+      font-family: 'Cascadia Code', 'Fira Code', Consolas, 'Liberation Mono', monospace;
+      font-size: 0.88rem;
+    }
+    code {
+      background: var(--bg-code);
+      color: var(--code-text);
+      padding: .15rem .4rem;
+      border-radius: 3px;
+    }
+    pre {
+      background: var(--bg-code);
+      color: var(--code-text);
+      padding: .85rem 1.1rem;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      margin: .75rem 0;
+    }
+    pre code { padding: 0; background: none; border-radius: 0; }
+    hr { border: none; border-top: 1px solid var(--border); margin: 2rem 0; }
+    .toc {
+      margin: 1.5rem 0 2rem;
+      padding: 1.25rem 1.5rem;
+      background: var(--bg-code);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .toc h2 { margin-top: 0; border: none; padding: 0; font-size: 1.2rem; }
+    .toc ul { list-style: none; padding-left: 0; columns: 2; column-gap: 2rem; }
+    .toc li { margin: .3rem 0; break-inside: avoid; }
+    .quickstart {
+      background: linear-gradient(135deg, #1e2340, #1a2030);
+      border: 1px solid var(--heading);
+      border-radius: 8px;
+      padding: 1.5rem 2rem;
+      margin: 1.5rem 0;
+    }
+    .quickstart h2 { color: var(--green); border: none; margin-top: 0; }
+    .quickstart pre { border-color: var(--heading); }
+    .note {
+      background: #1e2030;
+      border-left: 3px solid var(--yellow);
+      padding: .6rem 1rem;
+      margin: .75rem 0;
+      border-radius: 0 4px 4px 0;
+    }
+    .subtitle { color: var(--text-muted); font-size: 1.05rem; margin-top: -.5rem; }
+  </style>
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="index.html">User docs</a> &nbsp; <a href="../README.html">Docs home</a></nav>
+  </header>
+<div class="wrapper">
+  <header>
+    <h1>BSAFE</h1>
+    <p class="subtitle">Deduplicated block backup for Windows. VSS snapshots, content-addressable storage, AES-256 encryption, granular file recovery, fast restore.</p>
+    <p style="color:var(--text-muted);font-size:.9rem;">This documents the BSAFE agent (<code>bsafe.exe</code>). For the management dashboard server, see <a href="DOCUMENTATION_SERVER.html">BSAFE Management Server documentation</a>. For licensing, plans, and entitlement APIs, see <a href="DOCUMENTATION_LICENSING_SERVER.html">BSAFE Licensing Server documentation</a>.</p>
+  </header>
+
+  <nav class="toc" aria-label="Table of contents">
+    <h2>Contents</h2>
+    <ul>
+      <li><a href="#quickstart">Quick start</a></li>
+      <li><a href="#introduction">1. Introduction</a></li>
+      <li><a href="#system-requirements">2. System requirements</a></li>
+      <li><a href="#installation">3. Installation</a></li>
+      <li><a href="#tests-and-ci">4. Tests and CI</a></li>
+      <li><a href="#concepts">5. Concepts</a></li>
+      <li><a href="#commands">6. Command reference</a></li>
+      <li><a href="#commands-full">6b. All commands and options</a></li>
+      <li><a href="#repo-layout">7. Repository layout</a></li>
+      <li><a href="#logging">8. Logging and protocol</a></li>
+      <li><a href="#registry">9. Registry and settings</a></li>
+      <li><a href="#security">10. Encryption and security</a></li>
+      <li><a href="#exit-codes">11. Exit codes</a></li>
+      <li><a href="#examples">12. Examples</a></li>
+      <li><a href="#troubleshooting">13. Troubleshooting</a></li>
+      <li><a href="#recovery">14. Recovery features</a></li>
+      <li><a href="#recovery-kit-command">14b. Recovery kit and escrow (CLI)</a></li>
+      <li><a href="#performance">15. Performance</a></li>
+      <li><a href="#plans-licensing">16. Plans and licensing</a></li>
+    </ul>
+  </nav>
+
+  <div class="card" style="margin-bottom:1.5rem;border:1px solid #26344d;border-radius:10px;padding:1rem 1.25rem;background:#162032">
+    <h2 style="margin-top:0">GUI and operator guides</h2>
+    <p>Most users run <strong>BSAFE Agent</strong> (<code>bsafe_ui.exe</code>) and optional <strong>fleet manager (removed)</strong> in the browser. Start with <a href="USER_GETTING_STARTED.html">Getting started</a>, the <a href="USER_CONFIGURATOR_REFERENCE.html">Agent UI map</a>, <a href="USER_LOCAL_MANAGER_GUIDE.html">Manager guide</a>, and <a href="USER_MANAGER_RECOVER_REMOTE.html">Manager recover and remote browsing</a>. Encrypted-repo break-glass: <a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a>. The <strong>command reference below</strong> is the full <code>bsafe.exe</code> surface (including Server Core and automation).</p>
+    <p>Screenshot automation: <code>tools/capture_bsafe_agent_screenshots.py</code> and <code>tools/README_DOC_SCREENSHOTS.md</code>.</p>
+  </div>
+
+  <div class="quickstart" id="quickstart">
+    <h2>Quick start</h2>
+
+    <h3>Backup (no encryption)</h3>
+    <pre><code>bsafe.exe backup --repo E:\backups --volume C:</code></pre>
+
+    <h3>Backup (encrypted)</h3>
+    <pre><code>bsafe.exe backup --repo E:\backups --volume C: --encrypt --password env:BSAFE_PASS</code></pre>
+    <p>The first encrypted backup creates <code>repo\manifests\repo.encrypted</code> with a per-repo salt. All subsequent backups to the same repo must use the same password. Password sources: <code>env:VARNAME</code>, <code>file:path</code>, <code>stdin</code>, or a literal value.</p>
+
+    <h3>Verify</h3>
+    <pre><code># Non-encrypted
+bsafe.exe verify --repo E:\backups --latest --check-seal
+
+# Encrypted (password required to verify chunk content)
+bsafe.exe verify --repo E:\backups --latest --check-seal --password env:BSAFE_PASS</code></pre>
+
+    <h3>List restore points</h3>
+    <pre><code>bsafe.exe list --repo E:\backups</code></pre>
+    <p>Shows all available restore points with human-readable date/time, volumes, and sizes.</p>
+
+    <h3>Restore (latest)</h3>
+    <pre><code># Non-encrypted (default: dynamic VHDX)
+bsafe.exe restore --repo E:\backups --latest --out D:\restore\C
+
+# Encrypted
+bsafe.exe restore --repo E:\backups --latest --out D:\restore\C --password env:BSAFE_PASS</code></pre>
+
+    <h3>Restore a specific date</h3>
+    <pre><code># Restore the backup closest to a specific date/time
+bsafe.exe restore --repo E:\backups --at 2026-02-10 --out D:\restore\C
+
+# Or use a more specific timestamp prefix
+bsafe.exe restore --repo E:\backups --at 2026-02-10T14 --out D:\restore\C
+
+# Or restore a specific manifest file
+bsafe.exe restore --repo E:\backups --manifest MACHINE-C_-2026-02-10T143000Z.bsm --out D:\restore\C</code></pre>
+
+    <h3>Browse files inside a backup</h3>
+    <pre><code># Interactive command-line browser (ls, cd, find, get, info, tree, quit)
+bsafe.exe mount --repo E:\backups --latest
+
+# Encrypted repo
+bsafe.exe mount --repo E:\backups --latest --password env:BSAFE_PASS
+
+# Or use the BSAFE Agent Repo browser in Recover (Explorer-like GUI, no drive mount)</code></pre>
+
+    <h3>Extract a single file directly</h3>
+    <pre><code>bsafe.exe get --repo E:\backups --latest --path "\Users\Admin\Documents\report.pdf" --out C:\Recovery\report.pdf</code></pre>
+
+    <h3>Restore bootable</h3>
+    <pre><code># Boot data is captured automatically during backup. To restore a bootable disk:
+bsafe.exe restore --repo E:\backups --latest --boot --out D:\restore\disk.vhdx</code></pre>
+    <p>This builds a full GPT disk (ESP + MSR + Windows partition) using the machine's own boot data saved in the repo. If no boot data was captured, it falls back to vanilla boot images from the bsafe.exe directory.</p>
+
+    <h3>Reporting</h3>
+    <p>Every backup, restore, verify, gc, and repack operation automatically generates a report (JSON file + Windows Event Log + bsafe.bst summary). When a Manager is configured, the agent also POSTs the report synchronously to <code>/api/report</code> before the CLI process exits (so scheduled service backups reliably reach the dashboard).</p>
+    <pre><code># View last 10 reports
+bsafe.exe report --repo E:\backups --count 10
+
+# View all reports
+bsafe.exe report --repo E:\backups</code></pre>
+
+    <h3>Push reports to a dashboard server</h3>
+    <pre><code># Configure agent to push reports to a BSAFE Management Server
+bsafe.exe set-server --server-url https://dashboard-host:8443 --api-key YOUR_KEY
+
+# For self-signed certs, add --dont-verify-cert
+bsafe.exe set-server --server-url https://dashboard-host:8443 --api-key YOUR_KEY --dont-verify-cert
+
+# Optional repo-scoped override
+bsafe.exe set-server --repo E:\backups --server-url https://dashboard-host:8443 --api-key YOUR_KEY</code></pre>
+    <p>See <a href="DOCUMENTATION_SERVER.html">BSAFE Management Server documentation</a> for server setup, TLS certificates, and dashboard details.</p>
+
+    <p><strong>Tips:</strong> Add <code>--resume</code> to backup for interrupt/resume support. Add <code>--gc-after</code> to run retention after each backup. Add <code>--telemetry</code> for structured output (scripting/GUI). Incrementals are automatic (only changed data is stored). The NTFS USN journal is used automatically to skip reading unchanged blocks.</p>
+
+    <h3>Recovery kit and escrow (encrypted repos)</h3>
+    <p>Export a non-secret checklist and optionally create an offline <code>.bsescrow</code> envelope for disaster recovery. See <a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow (user guide)</a> and <a href="#recovery-kit-command">command reference below</a>. Quick examples:</p>
+    <pre><code>bsafe.exe recovery-kit export --repo E:\backups --out D:\kits\run1
+bsafe.exe recovery-kit escrow-create --repo E:\backups --out D:\escrow\pc.bsescrow --password env:BSAFE_REPO_PASS --recovery-password-generate
+bsafe.exe restore --repo E:\backups --latest --out D:\r.vhdx --recovery-escrow D:\escrow\pc.bsescrow --recovery-password env:BSAFE_ESCROW_PASS</code></pre>
+  </div>
+
+  <main>
+    <hr>
+    <section id="introduction">
+      <h2>1. Introduction</h2>
+      <p>BSAFE provides:</p>
+      <ul>
+        <li><strong>Backup</strong> - Create restore points from a volume (e.g. C:) or full disk. Data is chunked, hashed (SHA-256), deduplicated, and stored in pack files. NTFS volumes use only allocated blocks. Boot partitions (ESP/MSR) are automatically captured and stored in the repo. Incrementals are automatic; the NTFS USN journal and allocation bitmap are used to skip reading unchanged blocks.</li>
+        <li><strong>Restore</strong> - Rebuild a raw disk image, or fixed/dynamic VHD or VHDX, from a manifest. Output size can be shrunk or grown (e.g. <code>--out-size</code>) as long as data fits. <code>--boot</code> builds a bootable GPT disk using the machine's own boot data from the repo (or vanilla images as fallback).</li>
+        <li><strong>Get</strong> - Extract a single file from a restore point by NTFS path, without creating an image/VHD first. Reads directly from pack files.</li>
+        <li><strong>Browse</strong> - Search the file catalog for a restore point. Find files by name or path pattern, list directory contents. Uses the pre-built <code>.bscat</code> catalog for fast results without reading packs.</li>
+        <li><strong>Mount</strong> - Run interactive command-line browser (ls, cd, find, get) for a backup. Use the BSAFE Agent Repo browser (Recover section) for an Explorer-like GUI.</li>
+        <li><strong>Verify</strong> - Check all blocks against their SHA-256 hashes. Optional seal verification.</li>
+        <li><strong>List</strong> - List restore points in a repo.</li>
+        <li><strong>Status</strong> - Show repo health, lock state, incomplete attempts, and diagnostics.</li>
+        <li><strong>Cleanup</strong> - Safely remove stale incomplete attempts and temp files.</li>
+        <li><strong>GC</strong> - Apply retention policy and remove unreferenced manifests/packs.</li>
+        <li><strong>Repack</strong> - Rewrite packs so only referenced chunks remain; reclaims space.</li>
+        <li><strong>Diag</strong> - VSS testing, self-test, and readiness audit.</li>
+        <li><strong>Report</strong> - View recent operation reports (backup, restore, verify, gc, repack). Reports are stored as JSON, written to the Windows Event Log, and pushed to a dashboard server if configured (see <a href="DOCUMENTATION_SERVER.html">server docs</a>).</li>
+        <li><strong>recovery-kit</strong> - Export a non-secret recovery checklist (<code>export</code>) or create an offline escrow file (<code>escrow-create</code>) for encrypted repos. See <a href="#recovery-kit-command">command reference</a> and <a href="USER_RECOVERY_KIT_AND_ESCROW.html">user guide</a>.</li>
+        <li><strong>show-machine-info</strong> - Print machine_info (cores, arch, NICs/MACs, disks) from a manifest for use when creating a Hyper-V or planning restore.</li>
+        <li><strong>Recovery</strong> - The repo database <code>bsafe.bst</code> (at repo root) stores machine identity, latest pointer, retention, and backup state. Backup writes details automatically; <code>put-details</code> and <code>get-details</code> manage them on demand.</li>
+      </ul>
+      <p>Repos can be on a local path or a UNC share.</p>
+    </section>
+
+    <hr>
+    <section id="system-requirements">
+      <h2>2. System requirements</h2>
+      <ul>
+        <li><strong>OS</strong>: Windows 10/11 or Windows Server (VSS and Win32 APIs)</li>
+        <li><strong>Privileges</strong>: Administrator rights for VSS snapshots and volume access</li>
+        <li><strong>Build</strong>: Visual Studio 2022+ with C++17, x64</li>
+      </ul>
+    </section>
+
+    <hr>
+    <section id="installation">
+      <h2>3. Installation</h2>
+      <h3>MSI installer (recommended)</h3>
+      <p>The WiX MSI (<code>bsafe_agent.msi</code>, project <code>bsafe_installer</code>) installs all components to <code>C:\Program Files\BSAFE\</code>:</p>
+      <ul>
+        <li><code>bsafe.exe</code> (CLI agent)</li>
+        <li><code>bsafe_service.exe</code> (Windows service for scheduling, IPC, updates)</li>
+        <li><code>bsafe_ui.exe</code> (WPF desktop app, window and Start Menu: <strong>BSAFE Agent</strong>)</li>
+      </ul>
+      <p>The installer also:</p>
+      <ul>
+        <li>Registers and starts the <code>BSAFEService</code> Windows service (auto-start, LocalSystem).</li>
+        <li>Adds the install folder to the <strong>system PATH</strong> so <code>bsafe.exe</code> is available from any terminal (open a new terminal session after install).</li>
+        <li>Sets environment variables (<code>BSAFE_BRAND_DOMAIN</code>, <code>BSAFE_PORTAL_URL</code>, <code>BSAFE_LICENSE_SERVER_URL</code>).</li>
+        <li>Writes initial configuration under <code>HKLM\Software\bsafe\</code>.</li>
+        <li>Creates a Start Menu shortcut to BSAFE Agent.</li>
+      </ul>
+      <p>After installation, open a new terminal and run <code>bsafe.exe help</code> to verify. See <a href="../protocol/ARCHITECTURE_BASELINE.html">Architecture</a> for the full component diagram and how CLI, service, and GUI interact.</p>
+
+      <h3>Manual / development build</h3>
+      <p>Build the solution in Release|x64. The agent executable is produced at <code>artifacts\native\x64\Release\bsafe.exe</code>. You can run it directly without the installer, but the service, PATH registration, and registry defaults will not be set up.</p>
+      <p>The solution also builds <code>bsafe_manager.exe</code> (management dashboard server, separate executable, optional). See <a href="DOCUMENTATION_SERVER.html">server documentation</a>.</p>
+
+      <h3>MSI build command</h3>
+      <pre><code>dotnet build "bsafe_installer/bsafe_installer.wixproj" -c Release -p:Platform=x64</code></pre>
+
+      <h3>Recovery build</h3>
+      <pre><code>msbuild BSAFE.sln /t:bsafe /p:Configuration=Recovery /p:Platform=x64</code></pre>
+      <p>Produces <code>bsafe_recovery.exe</code> for WinPE rescue disks. To package the recovery GUI into a WinPE <strong>ISO</strong> or <strong>bootable USB</strong> (ADK required), use <code>tools\Build-RecoveryIso.ps1</code> as described in the <a href="../developer/bsafe/PE_RECOVERY.html">PE Recovery Guide</a>.</p>
+    </section>
+
+    <hr>
+    <section id="tests-and-ci">
+      <h2>4. Tests and CI</h2>
+      <h3>Built-in self-test</h3>
+      <p>BSAFE includes a built-in diagnostic self-test that exercises core functionality (backup, verify, restore round-trip to a temp directory). No admin or VSS required:</p>
+      <pre><code>bsafe.exe diag selftest</code></pre>
+      <h3>CI (GitHub Actions)</h3>
+      <p>The workflow <code>.github/workflows/ci.yml</code> runs on push and pull requests to <code>main</code> or <code>master</code>. It:</p>
+      <ul>
+        <li>Builds Release on <code>windows-latest</code> with MSBuild x64.</li>
+        <li>Runs <code>bsafe.exe diag selftest</code> (no admin required).</li>
+        <li>Runs an optional integration step: backup to a temp repo, <code>verify --latest</code>, then <code>restore --latest</code> to a dynamic VHDX. This step uses <code>continue-on-error</code> because backup requires VSS and Administrator rights; on hosted runners without elevation, backup often fails. When backup succeeds, verify and restore must pass; when backup fails, the job still passes and the integration step is skipped.</li>
+      </ul>
+      <p>A nightly scheduled job builds with MSVC static analysis enabled (<code>/analyze</code>) to catch issues earlier without slowing down every PR build.</p>
+    </section>
+
+    <hr>
+    <section id="concepts">
+      <h2>5. Concepts</h2>
+      <h3>Repository</h3>
+      <p>A directory containing <code>bsafe.bst</code> (repo database: details, latest manifest pointer, backup state, retention, USN state, last run summary, server config) and a <code>repo\</code> folder. Inside <code>repo\</code>: <code>manifests\</code> (restore points <code>*.bsm</code>, <code>index.bsi</code>, <code>repo.encrypted</code>, <code>bitmaps\</code>, <code>catalogs\</code>), <code>packs\</code> (chunk data), <code>boot\</code> (ESP/MSR images), <code>disks\</code> (disk manifests <code>*.bdm</code>), <code>reports\</code> (JSON operation reports), <code>logs\</code>, and <code>repo.lock</code>. Backup and restore use <code>bsafe.bst</code> for <code>--latest</code>.</p>
+      <h3>Chunks and deduplication</h3>
+      <p>Data is split into fixed-size chunks (default 4 MiB). Each chunk is SHA-256 hashed. Identical chunks are stored once. Pack files hold chunks sequentially (default max 4 GiB per pack).</p>
+      <h3>Manifests (.bsm)</h3>
+      <p>JSONL format: first line is metadata; an optional second line is <code>{"machine_info":{...}}</code> (cores, arch, computer name, NICs/MACs, disks/partitions/volumes for disaster recovery and Hyper-V). Following lines are chunk entries <code>{"off":N,"len":N,"sha":"..."}</code>. Optional seal line at end for stream integrity. Restore and verify skip the machine_info line; it does not affect backup or restore correctness.</p>
+      <h3>VSS snapshots</h3>
+      <p>Backup uses Volume Shadow Copy Service for a point-in-time consistent read. The snapshot is created, read, and deleted automatically. Cloud-only files (OneDrive, Dropbox) are not hydrated.</p>
+      <p>Some environments install third-party VSS providers (for example StorageCraft). By default, BSAFE prefers the Microsoft VSS provider for stability. You can override with <code>--vss-provider</code>. If VSS writer enumeration is wedged (for example <code>vssadmin list writers</code> hangs), BSAFE will time out instead of hanging forever. On non-AD and non-SQL systems, BSAFE can automatically retry with a crash-consistent snapshot when writer metadata hangs. This fallback is not used for AD or SQL unless you explicitly force it.</p>
+      <h3>Resume</h3>
+      <p>With <code>--resume</code>, backup saves a cursor and VSS snapshot IDs. On interruption (Ctrl+C), the snapshot is preserved. On resume, if the original snapshot is still available, backup continues from where it stopped. If the snapshot is gone (process killed, reboot), BSAFE discards the incomplete attempt and starts fresh. Existing chunks are deduplicated, so no I/O is wasted.</p>
+      <h3>Rescue mode</h3>
+      <p>With <code>--rescue</code>, backup keeps going when the source disk has read errors. Unreadable blocks are replaced with zeros and recorded in the log. A per-run list of unreadable ranges is saved next to the manifest with a <code>.bad.txt</code> suffix. This is meant for damaged disks where a best-effort backup is better than failing outright. Rescue mode uses sequential reads and is slower.</p>
+      <h3>Incremental backup</h3>
+      <p>When the latest pointer in <code>bsafe.bst</code> points to a manifest for the <strong>same volume</strong>, backup runs in incremental mode. BSAFE uses a three-layer approach to minimize I/O:</p>
+      <ol>
+        <li><strong>USN journal</strong> (automatic): Queries the NTFS Change Journal to find files modified since the last backup. Only the on-disk extents of those files are read from the snapshot.</li>
+        <li><strong>Bitmap XOR</strong> (automatic): Compares the current NTFS allocation bitmap with the one saved during the previous backup. Clusters whose allocation changed are merged into the read set, catching changes that USN might miss.</li>
+        <li><strong>SHA-256 deduplication</strong>: Even among the chunks that are read, only those with new content are written to packs. Unchanged chunks reuse existing pack data.</li>
+      </ol>
+      <p>The result: the first run is a full backup. Later runs read and store only the data that actually changed. Every manifest is still a full standalone restore point (no chain resolution needed for standard incrementals). Use <code>--full</code> to force a full backup (e.g. after changing chunk size). Incremental applies to NTFS volume backup only; disk backup and resume/rescue paths are unchanged.</p>
+      <h4>Delta-chain mode (smaller incrementals)</h4>
+      <p>With <code>--delta</code>, BSAFE writes a <strong>delta manifest</strong> that contains only changed chunk entries. It also records a parent link (<code>meta.parent</code>) and chain depth (<code>meta.chain_depth</code>). Restore/verify automatically resolve the chain to a full view at the chosen restore point.</p>
+      <ul>
+        <li><strong>When a delta is created</strong>: when <code>--delta</code> is set and a previous manifest for the same volume is found, unchanged chunks are omitted from the new manifest. If no previous manifest exists, BSAFE creates a full/base manifest.</li>
+        <li><strong>Seals</strong>: delta manifests do not currently include a seal line. Full manifests and synthetic fulls do. <code>verify --check-seal</code> warns (does not fail) when a seal is absent.</li>
+      </ul>
+      <h4>Manifest seal (v1 vs v2)</h4>
+      <p>Every full or synthetic-full manifest ends with a <strong>seal line</strong> that lets <code>verify --check-seal</code> detect tampering or accidental corruption of the manifest as a whole. Two formats exist:</p>
+      <ul>
+        <li><strong>v2 (default for new manifests):</strong> <code>{"seal":{"manifest_sha256":"&lt;hex&gt;","entries":N,"bytes":TOTAL,"v":2}}</code>. The hash is SHA-256 over a deterministic encoding of the manifest entries (per entry: 8-byte LE offset, 4-byte LE length, 32-byte chunk SHA-256). Verification reads only the manifest itself: no pack reads, no decryption. This is cheap on any storage and especially important for incremental backups against <em>encrypted</em> repos over SMB / UNC links, where the older format forced the engine to re-read and decrypt every reused chunk from the pack just to recompute the seal.</li>
+        <li><strong>v1 (legacy):</strong> <code>{"seal":{"stream_sha256":"&lt;hex&gt;","bytes":TOTAL}}</code>. The hash is SHA-256 over the concatenated plaintext of every chunk in manifest order. Existing manifests with this format continue to verify correctly using the old read-from-pack path.</li>
+      </ul>
+      <p>Backwards compatibility: existing manifests with <code>stream_sha256</code> seals keep working with newer builds. Older <code>bsafe.exe</code> builds running against a new <code>manifest_sha256</code> seal will not recognise the seal field, so <code>verify --check-seal</code> emits the standard "manifest has no seal; skipped" warning and continues, the same fail-open behaviour it already has for delta manifests. Production should run a consistent build of <code>bsafe.exe</code> for backup and verify.</p>
+      <h4>Synthetic fulls (periodic full manifest, no re-read)</h4>
+      <p>With <code>--synthetic-full-every N</code> (used together with <code>--delta</code>), BSAFE periodically materializes a full manifest by resolving the current delta chain and writing a new base manifest. This keeps chains short and restores fast without re-reading the source volume.</p>
+      <h4>USN-accelerated delta (faster scans)</h4>
+      <p>With <code>--usn</code> and <code>--delta</code>, BSAFE uses the NTFS USN journal to collect the physical extents of changed files and only scans those extents. If the USN journal was reset, moved backwards, or the changed set is too large, BSAFE logs a reason and falls back to a full used-block enumeration.</p>
+      <h4>Automatic USN acceleration (all incrementals)</h4>
+      <p>Even without <code>--usn</code>, BSAFE automatically uses the NTFS USN journal to skip reading unchanged blocks during any incremental backup. On the first backup, it saves a USN baseline. On subsequent backups, it queries the journal for changed files, collects their extents, and only reads those extents from the snapshot. Unchanged chunks are reused from existing pack files (fast sequential I/O on repo storage). This is transparent and requires no flags. On a 100 GB volume with 1 GB of changes, this can reduce snapshot reads from 100 GB to approximately 1 GB.</p>
+      <h4>Bitmap change tracking</h4>
+      <p>After each backup, BSAFE saves a compressed copy of the NTFS allocation bitmap. On the next incremental, it XORs the previous bitmap with the current one to detect clusters whose allocation status changed. This complements USN by catching changes that the journal might miss: raw disk writes below the filesystem, defragmentation, journal resets, and journal wraps. The bitmap and USN changed-extent sets are merged for maximum coverage without a kernel filter driver.</p>
+      <h4>File catalog</h4>
+      <p>After each backup, BSAFE enumerates every MFT record on the snapshot and builds a file catalog (<code>.bscat</code>) containing every file and directory: name, parent directory, file size, modification time, and on-disk byte extents. This catalog is compressed and stored alongside the manifest. It enables fast catalog browsing via <code>browse</code> (no pack reads) and interactive extraction via <code>mount</code>, and supports granular file recovery by name or path.</p>
+      <h3>Retention (single source of truth)</h3>
+      <p>Retention defines how long restore points are kept. It is stored in the repo database (<code>bsafe.bst</code> at repo root), not in the registry. Use <code>set-retention --repo &lt;path&gt; --keep-days N</code> to set it. When you run <code>gc</code> or <code>repack</code> <em>without</em> <code>--keep-days</code>, BSAFE reads retention from <code>bsafe.bst</code> (default 90 days if not set). Use <code>--keep-days N</code> to override for a single run. Use <code>get-details --repo</code> to see retention. The manifest marked as latest is always kept unless you pass <code>--no-keep-latest</code>.</p>
+      <p><strong>Apply retention after backup</strong>: Add <code>--gc-after</code> to backup so that after each successful run, gc runs automatically with your config retention. That keeps the "restore to any time" window exactly equal to your retention period. Alternatively, run <code>bsafe.exe gc --repo &lt;path&gt;</code> on a schedule (e.g. daily after backups); without <code>--keep-days</code> it uses config, so you set retention once and it is applied every time.</p>
+    </section>
+
+    <hr>
+    <section id="commands">
+      <h2>6. Command reference</h2>
+      <pre><code>bsafe.exe &lt;command&gt; [options]
+bsafe.exe help
+bsafe.exe &lt;command&gt; --help</code></pre>
+
+      <h3>backup</h3>
+      <pre><code>bsafe.exe backup --repo &lt;path&gt; --volume &lt;C:&gt; [--resume] [--rescue] [--full] [--telemetry] [--coexist strict|warn|force]
+  [--vss-timeout-sec 900] [--vss-provider prefer-microsoft|auto|microsoft|storagecraft|prefer-storagecraft|{GUID}]
+  [--vss-no-writers] [--no-vss-auto-fallback-nowriters]
+
+bsafe.exe backup --repo &lt;path&gt; --disk &lt;N&gt; [--resume] [--rescue] [--telemetry] [--coexist strict|warn|force]
+  [--vss-timeout-sec 900] [--vss-provider prefer-microsoft|auto|microsoft|storagecraft|prefer-storagecraft|{GUID}]
+  [--vss-no-writers] [--no-vss-auto-fallback-nowriters]</code></pre>
+      <table>
+        <thead><tr><th>Option</th><th>Default</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>--repo</code></td><td>Required</td><td>Repository directory (local or UNC)</td></tr>
+          <tr><td><code>--volume</code></td><td></td><td>Volume letter (e.g. C:)</td></tr>
+          <tr><td><code>--disk</code></td><td></td><td>Physical disk index (0, 1, ...)</td></tr>
+          <tr><td><code>--chunk-kib</code></td><td>4096</td><td>Chunk size in KiB (must be multiple of 4)</td></tr>
+          <tr><td><code>--pack-mib</code></td><td>4096</td><td>Max pack file size in MiB (min 128)</td></tr>
+          <tr><td><code>--resume</code></td><td>off</td><td>Enable resume on interruption</td></tr>
+          <tr><td><code>--rescue</code></td><td>off</td><td>Continue on read errors by zero-filling unreadable blocks (sequential, slower)</td></tr>
+          <tr><td><code>--full</code></td><td>off</td><td>Force full backup: do not use previous manifest to skip unchanged chunks (default: incremental when bsafe.bst has latest for same volume)</td></tr>
+          <tr><td><code>--delta</code></td><td>off</td><td>Write delta-chain manifest: only changed chunk entries are written; manifest records parent link for chain resolution (smaller incrementals)</td></tr>
+          <tr><td><code>--synthetic-full-every</code></td><td>0</td><td>With <code>--delta</code>: every N deltas, materialize a synthetic full manifest (keeps chains short; includes a seal)</td></tr>
+          <tr><td><code>--usn</code></td><td>off</td><td>With <code>--delta</code>: use NTFS USN journal to find changed file extents and scan only those extents (falls back to full enumeration when unsafe)</td></tr>
+          <tr><td><code>--coexist</code></td><td>strict</td><td>Coexistence policy with snapshot and redirect software (strict, warn, force)</td></tr>
+          <tr><td><code>--vss-timeout-sec</code></td><td>900</td><td>Timeout for VSS async operations (prevents infinite hangs)</td></tr>
+          <tr><td><code>--vss-provider</code></td><td>prefer-microsoft</td><td>VSS provider selection policy for snapshot creation</td></tr>
+          <tr><td><code>--vss-no-writers</code></td><td>off</td><td>Skip writer metadata and PrepareForBackup (crash-consistent). Not safe for AD/SQL unless forced.</td></tr>
+          <tr><td><code>--no-vss-auto-fallback-nowriters</code></td><td>off</td><td>Disable automatic retry with crash-consistent snapshot when GatherWriterMetadata hangs (non-AD/SQL only)</td></tr>
+          <tr><td><code>--gc-after</code></td><td>off</td><td>After a successful backup, run gc to apply retention (from <code>bsafe.bst</code>). Keeps the repo within your retention window without a separate gc schedule.</td></tr>
+          <tr><td><code>--no-details</code></td><td>off</td><td>Do not save machine details to <code>bsafe.bst</code>. By default, backup writes details (same as put-details) at the start of the run so the repo has bsafe.bst with current machine identity from the beginning.</td></tr>
+          <tr><td><code>--no-transient</code></td><td>off</td><td>NTFS volume backup only. Exclude built-in transient paths: <code>\pagefile.sys</code>, <code>\hiberfil.sys</code>, <code>\swapfile.sys</code>, <code>\DumpStack.log.tmp</code>, <code>\Windows\Temp\*</code>, <code>\$Recycle.Bin\*</code>, <code>\Windows\SoftwareDistribution\Download\*</code>, <code>\System Volume Information\*</code>. On success, this policy is saved in <code>bsafe.bst</code> and reused on later runs if you do not pass exclude flags.</td></tr>
+          <tr><td><code>--exclude &lt;value&gt;</code></td><td></td><td>NTFS volume backup only. Repeatable. Accepts either rule IDs (<code>--exclude 1,2,5</code>) or a path/prefix (<code>--exclude "C:\Folder\subfolder\"</code>, <code>--exclude "\Windows\Temp\*"</code>). IDs: <code>1=pagefile</code>, <code>2=hiberfil</code>, <code>3=swapfile</code>, <code>4=DumpStack.log.tmp</code>, <code>5=Windows\Temp</code>, <code>6=$Recycle.Bin</code>, <code>7=SoftwareDistribution\Download</code>, <code>8=System Volume Information</code>. On success, the effective ID/path list is saved in <code>bsafe.bst</code> for successive backups.</td></tr>
+          <tr><td><code>--no-compress</code></td><td>off</td><td>Store chunks uncompressed (default: XPRESS compression)</td></tr>
+          <tr><td><code>--encrypt</code></td><td>off</td><td>Encrypt chunk payloads at rest (AES-256-GCM). Requires <code>--password</code>. Creates <code>repo\manifests\repo.encrypted</code> with salt on first use.</td></tr>
+          <tr><td><code>--password</code></td><td></td><td>Password: <code>env:VARNAME</code>, <code>file:path</code>, <code>stdin</code>, or literal (e.g. <code>--password mysecret</code>). Required for <code>--encrypt</code> or when opening an encrypted repo (restore, verify, get, repack). Literal is visible in process listings.</td></tr>
+          <tr><td><code>--telemetry</code></td><td>off</td><td>Structured output for scripting/GUI</td></tr>
+        </tbody>
+      </table>
+
+      <h3>get</h3>
+      <pre><code>bsafe.exe get --repo &lt;path&gt; (--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;) --path &lt;\path\in\volume&gt; --out &lt;file&gt; [--password ...] [--best-effort] [--telemetry]</code></pre>
+      <p>If the repo is encrypted, use <code>--password env:VAR</code>, <code>--password file:path</code>, <code>--password stdin</code>, or <code>--password &lt;literal&gt;</code>.</p>
+      <table>
+        <thead><tr><th>Option</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>--latest</code></td><td>Use manifest from bsafe.bst</td></tr>
+          <tr><td><code>--manifest</code></td><td>Specific .bsm file (relative to <code>&lt;repo&gt;\repo\manifests</code> or absolute path)</td></tr>
+          <tr><td><code>--at</code></td><td>Select a restore point at or before a time/prefix (matches manifest timestamp or filename substring)</td></tr>
+          <tr><td><code>--path</code></td><td>NTFS path inside the volume (example: <code>\Windows\System32\drivers\etc\hosts</code>)</td></tr>
+          <tr><td><code>--out</code></td><td>Output file path on the local filesystem</td></tr>
+          <tr><td><code>--best-effort</code></td><td>If some blocks are missing/corrupt, fill with zeros and continue when possible</td></tr>
+          <tr><td><code>--telemetry</code></td><td>Structured output for scripting/GUI</td></tr>
+        </tbody>
+      </table>
+      <div class="note">Current implementation supports NTFS manifests and extracts the unnamed <code>$DATA</code> stream.</div>
+
+      <h3>browse</h3>
+      <pre><code>bsafe.exe browse --repo &lt;path&gt; (--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;) [--password ...] [--path &lt;pattern&gt;] [--list-dir --path &lt;dir&gt;]</code></pre>
+      <p>Uses the file catalog (<code>.bscat</code>) only (no pack reads). Modes:</p>
+      <ul>
+        <li><strong>Default interactive:</strong> directory picker (type a subdirectory name, <code>..</code> for parent, <code>q</code> to quit).</li>
+        <li><strong>Search:</strong> <code>--path &lt;pattern&gt;</code> lists catalog paths matching the pattern.</li>
+        <li><strong>GUI/script listing:</strong> <code>--list-dir --path &lt;dir&gt;</code> emits tab-separated rows for the Agent Repo browser.</li>
+      </ul>
+      <p>For full shell commands (<code>ls</code>, <code>cd</code>, <code>find</code>, <code>get</code>, <code>info</code>, <code>tree</code>) that read pack files on demand, use <code>mount</code> instead.</p>
+
+      <h3>mount</h3>
+      <pre><code>bsafe.exe mount --repo &lt;path&gt; (--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;) [options]</code></pre>
+      <p>Runs an interactive command-line browser (ls, cd, find, get, etc.) for the backup. Files are read from pack files on demand. Use the BSAFE Agent Repo browser (Recover) for an Explorer-like GUI, or <code>browse --list-dir</code> for scripted directory listing.</p>
+      <table>
+        <thead><tr><th>Option</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>--latest</code></td><td>Use manifest from bsafe.bst</td></tr>
+          <tr><td><code>--manifest</code></td><td>Specific .bsm file</td></tr>
+          <tr><td><code>--at</code></td><td>Manifest at or before a timestamp/prefix</td></tr>
+          <tr><td><code>--password</code></td><td>Required if repo is encrypted</td></tr>
+          <tr><td><code>--best-effort</code></td><td>Zero-fill missing/corrupt chunks</td></tr>
+          <tr><td><code>--no-console</code></td><td>Allocate a console when launched without one (e.g. from GUI)</td></tr>
+        </tbody>
+      </table>
+      <p><strong>Interactive commands:</strong></p>
+      <table>
+        <thead><tr><th>Command</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>ls [path]</code></td><td>List files and directories</td></tr>
+          <tr><td><code>cd &lt;path&gt;</code></td><td>Change directory</td></tr>
+          <tr><td><code>find &lt;pattern&gt;</code></td><td>Search for files matching a name pattern</td></tr>
+          <tr><td><code>get &lt;file&gt; &lt;local-path&gt;</code></td><td>Extract a file from the backup to local disk</td></tr>
+          <tr><td><code>info &lt;file&gt;</code></td><td>Show file details (size, modification time, disk extents)</td></tr>
+          <tr><td><code>tree</code></td><td>Display directory tree from current location</td></tr>
+          <tr><td><code>pwd</code></td><td>Print current working directory</td></tr>
+          <tr><td><code>quit</code> / <code>exit</code></td><td>Exit the browser</td></tr>
+        </tbody>
+      </table>
+      <div class="note"><code>browse</code> uses the catalog only (fast, no pack reads; supports <code>--list-dir</code> for the Repo browser). <code>mount</code> runs the interactive CLI shell for browsing and extracting. Optional <a href="USER_FLASHBACK.html">BSAFE Flashback</a> (<code>bsafe_flashback.msi</code>) adds an Explorer right-click that checks live write permission and maps the path. Snapshot list and extract from Explorer are not in this release.</div>
+
+      <h3>restore</h3>
+      <pre><code>bsafe.exe restore --repo &lt;path&gt; (--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;) --out &lt;path&gt; [--password ...] [--format raw|vhd|vhd-dynamic|vhdx|vhdx-dynamic] [--out-size &lt;size&gt;]</code></pre>
+      <p>If the repo is encrypted, supply <code>--password env:VAR</code>, <code>--password file:path</code>, <code>--password stdin</code>, or <code>--password &lt;literal&gt;</code>.</p>
+      <table>
+        <thead><tr><th>Option</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>--latest</code></td><td>Use manifest from bsafe.bst</td></tr>
+          <tr><td><code>--manifest</code></td><td>Specific .bsm file</td></tr>
+          <tr><td><code>--out</code></td><td>Output image path, or <code>\\.\PhysicalDriveN</code> for raw-to-disk (admin required)</td></tr>
+          <tr><td><code>--format</code></td><td>Default: <code>vhdx-dynamic</code>. Otherwise <code>raw</code>, <code>vhd</code> (fixed), <code>vhd-dynamic</code>, <code>vhdx</code> (fixed), <code>vhdx-dynamic</code>. Output path extension is normalized to match the format (.img, .vhd, .vhdx, etc.); device paths are left unchanged.</td></tr>
+          <tr><td><code>--out-size</code></td><td>Output size in bytes or with K/M/G/T (e.g. <code>100G</code>). Smaller than backup is allowed if data fits; larger adds free space. Not allowed with <code>--extra-free</code>. For disk restore, GPT/MBR are patched to the new size.</td></tr>
+          <tr><td><code>--boot</code></td><td>Build bootable GPT disk from C: manifest using esp.img/msr.img from boot folder</td></tr>
+          <tr><td><code>--disk-manifest</code></td><td>Full-disk restore from .bdm</td></tr>
+          <tr><td><code>--extra-free</code></td><td>Add extra free space to the target volume/partition size (e.g. <code>50G</code>). Not allowed with <code>--out-size</code>. Volume and boot only.</td></tr>
+          <tr><td><code>--best-effort</code></td><td>Zero-fill missing chunks instead of failing; reports gap count</td></tr>
+          <tr><td><code>--restore-workers</code></td><td>Restore worker threads (default: auto). Higher can help on fast local repos; on UNC too many can hurt.</td></tr>
+          <tr><td><code>--restore-pack-order</code></td><td>Restore in pack order to reduce seeks (often faster on UNC shares).</td></tr>
+          <tr><td><code>--wrap-volume-disk</code></td><td>When restoring a single volume manifest (like C:), wrap it into a GPT disk with one partition so Windows can mount it normally.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>verify</h3>
+      <pre><code>bsafe.exe verify --repo &lt;path&gt; (--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;) [--password ...] [--check-seal] [--quick] [--pack-hash | --pack-hash-all] [--telemetry]</code></pre>
+      <p>Exit 0 = OK. Exit 3 = missing/corrupt chunks or seal mismatch. If the repo is encrypted, supply <code>--password</code> so chunk content and seal can be verified.</p>
+      <div class="note">
+        <p><code>--quick</code> samples chunk payloads (default 1% of chunks) and compares hashes; use <code>--index-only</code> for metadata-only checks without payload reads. Use <code>--quick-sample-pct N</code> to change the sample rate.</p>
+        <p><code>--pack-hash</code> hashes each referenced pack payload sequentially and compares it to the pack trailer SHA-256. This is often much faster than full verify on UNC shares because it avoids random reads, while still detecting pack corruption.</p>
+        <p><code>--pack-hash-all</code> hashes all pack payloads in the repo (even if not referenced by the chosen manifest) and compares trailers. Useful to audit the entire repo.</p>
+      </div>
+
+      <h3>status</h3>
+      <pre><code>bsafe.exe status --repo &lt;path&gt; [--cleanup-stale] [--plan-cleanup] [--telemetry]</code></pre>
+      <p>Reports lock state, index/pack stats, incomplete attempts, repack staging, and unknown directories. With <code>--telemetry</code>, emits <code>ENCRYPTED</code> 1 or 0 so scripts know when <code>--password</code> is required for restore/verify/get/repack.</p>
+
+      <h3>cleanup</h3>
+      <pre><code>bsafe.exe cleanup --repo &lt;path&gt; [--dry-run] [--telemetry]</code></pre>
+      <p>Safely removes stale locks, incomplete attempts, and temp files. Refuses if repo is actively locked.</p>
+
+      <h3>diag</h3>
+      <pre><code>bsafe.exe diag vss [--volume C:] [--telemetry]     # VSS test (admin)
+bsafe.exe diag selftest [--telemetry]               # Self-test (no admin)
+bsafe.exe diag audit [--repo &lt;path&gt;] [--telemetry]  # readiness check</code></pre>
+      <p><code>diag vss</code> reports elevation, VSS service state, writer status, then creates and deletes a test snapshot. <code>diag audit</code> runs a readiness checklist (protocol, privileges, VSS, repo health).</p>
+
+      <h3>report</h3>
+      <pre><code>bsafe.exe report --repo &lt;path&gt; [--count N] [--telemetry]</code></pre>
+      <p>Displays recent operation reports from the repo. Shows timestamp, operation type, result, machine, volume, duration, and bytes processed. Reports are automatically generated after each backup, restore, verify, gc, and repack operation.</p>
+      <p>Reports are stored in three locations: JSON files in <code>repo/reports/</code>, the Windows Application Event Log (source "BSAFE"), and the <code>&lt;last_run&gt;</code> section of <code>bsafe.bst</code>. If a dashboard server is configured, reports are also pushed via HTTPS.</p>
+
+      <h3>set-server</h3>
+      <pre><code>bsafe.exe set-server [--repo &lt;path&gt;] --server-url https://dashboard:8443 --api-key &lt;key&gt; [--dont-verify-cert] [--pairing-secret &lt;secret&gt;]</code></pre>
+      <p>Configures the Manager URL and Connection Key. Without <code>--repo</code>, config is machine-level (HKLM) and can be set before any repo exists. With <code>--repo</code>, only the URL may be stored in that repo's <code>bsafe.bst</code> as an override (API key and agent token always live in HKLM). The command POSTs to <code>/api/register</code>, verifies the server responds, and persists the returned <code>agent_token</code> to protected registry storage. Use <code>--pairing-secret</code> when the Manager requires pairing-based enrollment. If connection fails or the API key is rejected, config is not saved.</p>
+      <p><strong>TLS certificate verification:</strong> For self-signed Manager certificates, add <code>--dont-verify-cert</code> (sets <code>ManagerSkipCertVerify=1</code> in HKLM). This applies to all Manager HTTP/WebSocket traffic from the agent.</p>
+
+      <h3>unset-server</h3>
+      <pre><code>bsafe.exe unset-server [--repo &lt;path&gt;]</code></pre>
+      <p>Removes Manager configuration and calls <code>POST /api/unregister</code> on the server when possible.</p>
+
+      <h3>poll-server</h3>
+      <pre><code>bsafe.exe poll-server [--repo &lt;path&gt;]</code></pre>
+      <p>Polls the Manager for pending remote commands and executes allowlisted operations locally.</p>
+
+      <h3>list</h3>
+      <pre><code>bsafe.exe list --repo &lt;path&gt; [--filter-volume C:] [--list-disks]</code></pre>
+      <p>Lists volume manifests under <code>repo/repo/manifests/</code>. The console shows two size columns: <strong>source</strong> (manifest metadata volume size) and <strong>in repo</strong> (sum of pack payload bytes for unique chunks in that restore point, after resolving delta parents). When stdout is not a console (redirected output), the header row is tab-separated: <code>ts</code>, <code>machine</code>, <code>volume</code>, <code>mode</code>, <code>fs</code>, <code>source_size</code>, <code>backup_stored</code>, <code>file</code>.</p>
+      <p>With <code>--list-disks</code>, a <strong>DISK MANIFESTS</strong> section lists each <code>.bdm</code> file name and a human-readable &quot;in repo&quot; size (combined backup stored for that disk snapshot). With <code>--telemetry</code>, volume rows use machine-readable <code>ENTRY</code> lines including <code>backup_stored</code>; disk telemetry remains a short <code>DISK</code> filename line (use human mode for per-disk stored size).</p>
+
+      <h3>list-disk-volumes</h3>
+      <pre><code>bsafe.exe list-disk-volumes --repo &lt;path&gt; --disk-manifest &lt;file.bdm&gt;</code></pre>
+      <p>Prints one tab-separated line per volume inside the disk manifest. Fields: <code>VOL</code>, manifest <code>.bsm</code> file name, volume label, file system, start offset, source size (bytes), backup stored (bytes). The <code>--disk-manifest</code> value is normalized to a bare <code>.bdm</code> file name under <code>repo/repo/disks/</code>. Shipped on full <code>bsafe.exe</code> and on <code>bsafe_recovery.exe</code> (WinPE). See <a href="../developer/bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html">developer: snapshot listing and sizes</a> for the exact format.</p>
+
+      <h3 id="recovery-kit-command">recovery-kit</h3>
+      <pre><code>bsafe.exe recovery-kit export --repo &lt;path&gt; --out &lt;directory&gt; [--recovery-label &lt;note&gt;]
+bsafe.exe recovery-kit escrow-create --repo &lt;path&gt; --out &lt;file.bsescrow&gt; --password &lt;repo secret&gt;
+    [--recovery-password &lt;vault secret&gt; | --recovery-password-generate]</code></pre>
+      <p><strong>export</strong> writes <code>recovery_kit.txt</code> with public crypto parameters and operator hints. For encrypted repos, supply the repo passphrase (<code>--password</code>), use Credential Manager storage on the agent, or combine with <code>--recovery-escrow</code> / <code>--escrow-file</code> when exporting metadata that requires reading encrypted BST (see <code>bsafe.exe help recovery-kit</code>).</p>
+      <p><strong>escrow-create</strong> needs an encrypted repo and a usable repo key. It writes a <code>.bsescrow</code> file; keep it separate from the recovery passphrase.</p>
+      <p><strong>Runtime unlock:</strong> <code>get</code>, <code>restore</code>, <code>verify</code>, <code>browse</code>, <code>mount</code>, <code>export-wim</code>, <code>repack</code>, and <code>show-machine-info</code> accept <code>--recovery-escrow</code> (or <code>--escrow-file</code>) and <code>--recovery-password</code>. If you set an escrow file and omit <code>--recovery-password</code>, the envelope passphrase may be taken from <code>--password</code> (see help).</p>
+      <p>BSAFE Agent (<strong>Manage</strong> tab) runs a constrained subset of <code>recovery-kit</code> through the Windows service; see <a href="USER_RECOVERY_KIT_AND_ESCROW.html">user guide</a>.</p>
+
+      <h3>show-machine-info</h3>
+      <pre><code>bsafe.exe show-machine-info --repo &lt;path&gt; [--latest | --manifest &lt;file&gt; | --at &lt;prefix&gt;] [--telemetry]</code></pre>
+      <p>Prints the <code>machine_info</code> stored in a backup manifest: CPU cores, architecture (x64/x86/arm), computer name, network adapters with MAC addresses, and disks/partitions/volumes. Use when creating a Hyper-V VM manually or planning a restore so you can match the original machine. With <code>--telemetry</code>, emits KEY lines (MANIFEST, MACHINE_INFO) for scripting. Exit 1 if the manifest has no machine_info (e.g. backup predates this feature).</p>
+
+      <h3>gc / repack</h3>
+      <pre><code>bsafe.exe gc --repo &lt;path&gt; [--keep-days N] [--no-keep-latest]
+bsafe.exe repack --repo &lt;path&gt; [--keep-days N] [--no-keep-latest] [--pack-mib 4096] [--password ...]</code></pre>
+      <p><strong>Retention</strong>: If you omit <code>--keep-days</code>, retention is read from the repo database (<code>bsafe.bst</code> at repo root), default 90 days. Use <code>set-retention --repo &lt;path&gt; --keep-days N</code> to set it; <code>get-details --repo</code> to view. Use <code>--keep-days N</code> to override for this run. <strong>Encrypted repos</strong>: <code>gc</code> does not need the password (it only deletes packs and rewrites the index). <code>repack</code> requires <code>--password</code> because it reads and re-writes chunk payloads.</p>
+      <table>
+        <thead><tr><th>Option</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>--keep-days</code></td><td>Keep restore points (manifests) newer than N days. Overrides retention for this run. If omitted, retention from <code>bsafe.bst</code> (or defaults) is used.</td></tr>
+          <tr><td><code>--no-keep-latest</code></td><td>Do not force-keep the manifest referenced as latest in bsafe.bst. By default, that manifest is always kept regardless of age.</td></tr>
+          <tr><td><code>--pack-mib</code></td><td>Repack only: max pack size in MiB when writing new packs (default 4096).</td></tr>
+        </tbody>
+      </table>
+      <p>GC applies retention: it deletes old manifests, rewrites the index to only chunks referenced by kept manifests, and deletes packs that no longer have any live chunks. Repack uses the same keep set but rewrites packs so only live chunks remain (compacting space). Each manifest is a full recovery point; storage is deduplicated across backups.</p>
+      <p>With <code>--telemetry</code>, GC and repack report their progress by phase (scan, live-set, index rewrite, pack/manifest cleanup) so a long run on a slow or network repo is visibly working rather than appearing hung. GC can also be cancelled safely: if you stop it before the index is swapped into place, the repository is left exactly as it was; once the swap has happened the remaining cleanup only reclaims space and finishes on its own.</p>
+
+      <h3>put-details / get-details</h3>
+      <p><code>bsafe.bst</code> at repo root is the backup repo's database: the place to put and get details. <strong>Backup</strong> writes details to it at the start of each run (unless you pass <code>--no-details</code>), so <code>bsafe.bst</code> is present from the beginning. It also records backup state: <code>backing_up</code> when a backup has started, <code>complete</code> when the last backup finished successfully. <strong>get-details</strong> shows this state; scripts can read the <code>&lt;backup_state&gt;</code> element in the XML. <strong>put-details</strong> writes details on demand.</p>
+      <pre><code>bsafe.exe put-details [--repo &lt;path&gt;]
+bsafe.exe get-details [--repo &lt;path&gt;]</code></pre>
+      <p><strong>put-details</strong>: Saves machine identity (computer name, domain, NICs with MAC and IP, GPUs with name and type, boot type: UEFI/BIOS and disk style GPT/MBR, physical disks, volumes, system volume, and EFI partition if UEFI) to <code>bsafe.bst</code> at repo root (XML: latest manifest pointer, identity, motherboard, boot, NICs, GPUs, disks, volumes). Requires <code>--repo</code> or a stored backup path. This identifies the backup archive so you know which machine the backup came from. Details are not stored in the registry. You can run put-details manually (e.g. before the first backup or to refresh details without backing up); otherwise backup does it by default.</p>
+      <p><strong>get-details</strong>: Loads and displays the saved details from the repo database (<code>bsafe.bst</code> at repo root), plus retention, backup state (<code>backing_up</code> or <code>complete</code>), repo size, and the list of every snapshot (volume manifests and disk manifests) available to restore from. Requires <code>--repo</code> or a stored backup path. Use this to see what machine the backup was from, whether a backup is in progress, and which restore points exist. It does not change the current machine (e.g. it does not set the computer name).</p>
+      <p>Use <code>--no-reg</code> when registry is unavailable (e.g. PE); then <code>--repo</code> is required for put-details and get-details (no stored backup path).</p>
+
+      <h3>set-retention / set-backup-path / named destinations</h3>
+      <pre><code>bsafe.exe set-retention --repo &lt;path&gt; --keep-days &lt;N&gt;
+bsafe.exe set-backup-path [--repo &lt;path&gt;]     # show or set stored backup path
+bsafe.exe set-backup-credentials --user ... --pass ...  # for stored backup path (UNC)
+bsafe.exe add-destination --name &lt;label&gt; --repo &lt;path&gt;
+bsafe.exe list-destinations
+bsafe.exe delete-destination --name &lt;label&gt;
+bsafe.exe add-user --name &lt;destination&gt; --user ... --pass ...  # credentials for UNC destination</code></pre>
+      <p><strong>set-retention</strong>: Writes retention (keep-days, keep-latest) to the repo database (<code>bsafe.bst</code> at repo root). <code>gc</code>, <code>repack</code>, and backup <code>--gc-after</code> read it when <code>--keep-days</code> is not passed. Use <code>get-details --repo</code> to see retention and other repo settings.</p>
+      <p><strong>set-backup-path</strong>: Store the backup repo path in registry (for recovery scripts). With <code>--repo</code>, sets it; without, prints current. <strong>set-backup-credentials</strong>: Store credentials for that UNC path in Credential Manager.</p>
+      <p><strong>Named destinations</strong>: Add labels (e.g. <code>E-Backups</code>, <code>NAS</code>) that map to repo paths. Use <code>--destination &lt;label&gt;</code> with backup/restore instead of <code>--repo</code>. <strong>add-user</strong> stores credentials for a UNC destination.</p>
+    </section>
+
+    <hr>
+    <section id="commands-full">
+      <h2>6b. All commands and options (reference)</h2>
+      <p>This section lists every command and every option in logical groups. Use it to see which options apply to which command and what each combination does.</p>
+
+      <h3>Group 1: Repo and global (apply to many commands)</h3>
+      <table>
+        <thead><tr><th>Option</th><th>Commands</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>--repo &lt;path&gt;</code></td><td>backup, get, restore, verify, list, status, cleanup, gc, repack, put-details, get-details, set-retention, diag audit, add-destination</td><td>Repository path (local or UNC). Required unless <code>--destination</code> or stored path is used.</td></tr>
+          <tr><td><code>--destination &lt;label&gt;</code></td><td>backup, restore, get, verify, list, status, browse, mount</td><td>Use stored destination by label instead of <code>--repo</code> (from add-destination).</td></tr>
+          <tr><td><code>--no-reg</code></td><td>any</td><td>Do not read or write registry (e.g. Windows PE). Requires explicit <code>--repo</code> for commands that need a repo.</td></tr>
+          <tr><td><code>--telemetry</code> / <code>-t</code></td><td>backup, get, restore, verify, list, status, cleanup, gc, repack, show-machine-info, diag, browse, mount</td><td>Structured line-based output for scripting/GUI (PROTO, PHASE, PROGRESS, KEY, RESULT).</td></tr>
+          <tr><td><code>--password &lt;spec&gt;</code></td><td>backup (with --encrypt), restore, verify, get, repack, mount</td><td>Password: <code>env:VAR</code>, <code>file:path</code>, <code>stdin</code>, or literal. Required for encrypted repos or when creating encrypted backup.</td></tr>
+          <tr><td><code>--connect</code> <code>--user</code> <code>--pass</code></td><td>any (before --repo)</td><td>Establish SMB connection to UNC share before accessing repo. Optional when using UNC.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Group 2: Backup (create restore points)</h3>
+      <table>
+        <thead><tr><th>Option</th><th>Required?</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>backup --repo &lt;path&gt; --volume &lt;C:&gt;</code></td><td>Yes</td><td>Back up a single volume (e.g. C:).</td></tr>
+          <tr><td><code>backup --repo &lt;path&gt; --disk &lt;N&gt;</code></td><td>Yes</td><td>Back up all mounted volumes on physical disk N.</td></tr>
+          <tr><td><code>--chunk-kib</code></td><td>No (4096)</td><td>Chunk size in KiB.</td></tr>
+          <tr><td><code>--pack-mib</code></td><td>No (4096)</td><td>Max pack file size in MiB.</td></tr>
+          <tr><td><code>--resume</code></td><td>No</td><td>Allow interrupt and resume from incomplete attempt.</td></tr>
+          <tr><td><code>--rescue</code></td><td>No</td><td>Zero-fill unreadable blocks; sequential, slower.</td></tr>
+          <tr><td><code>--full</code></td><td>No</td><td>Force full backup (no incremental skip).</td></tr>
+          <tr><td><code>--no-compress</code></td><td>No</td><td>Store chunks uncompressed.</td></tr>
+          <tr><td><code>--encrypt</code></td><td>No</td><td>Encrypt chunk payloads; requires <code>--password</code>.</td></tr>
+          <tr><td><code>--gc-after</code></td><td>No</td><td>Run gc after success (apply retention from bsafe.bst).</td></tr>
+          <tr><td><code>--no-details</code></td><td>No</td><td>Do not write machine details to bsafe.bst at start of backup (default: write at start).</td></tr>
+          <tr><td><code>--no-transient</code></td><td>No</td><td>Exclude built-in transient NTFS files and folders (pagefile, hiberfil, swapfile, temp, recycle bin, update cache, system volume info).</td></tr>
+          <tr><td><code>--exclude &lt;value&gt;</code></td><td>No</td><td>Exclude either selected transient rule IDs or a volume path/prefix. Repeatable. Examples: <code>--exclude 1,2,5</code>, <code>--exclude "C:\Folder\subfolder\"</code>.</td></tr>
+          <tr><td><code>--coexist strict|warn|force</code></td><td>No</td><td>Policy for snapshot/redirect software.</td></tr>
+          <tr><td><code>--vss-timeout-sec</code></td><td>No</td><td>VSS operation timeout (seconds).</td></tr>
+          <tr><td><code>--vss-provider</code></td><td>No</td><td>VSS provider: prefer-microsoft, auto, microsoft, storagecraft, or GUID.</td></tr>
+          <tr><td><code>--vss-no-writers</code></td><td>No</td><td>Crash-consistent snapshot (skip writers).</td></tr>
+          <tr><td><code>--no-vss-auto-fallback-nowriters</code></td><td>No</td><td>Disable auto retry with no-writers when writers hang.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Group 3: Restore, read, and browse (manifest choice + output)</h3>
+      <table>
+        <thead><tr><th>Command / option</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>restore --repo ... --out &lt;path&gt;</code></td><td>Rebuild image from a manifest. Requires one of: <code>--latest</code>, <code>--manifest &lt;.bsm&gt;</code>, <code>--at &lt;prefix&gt;</code>, <code>--disk-manifest &lt;.bdm&gt;</code>.</td></tr>
+          <tr><td><code>--latest</code></td><td>Use manifest from bsafe.bst.</td></tr>
+          <tr><td><code>--manifest &lt;file.bsm&gt;</code></td><td>Specific volume restore point.</td></tr>
+          <tr><td><code>--at &lt;prefix&gt;</code></td><td>Manifest at or before timestamp/prefix.</td></tr>
+          <tr><td><code>--disk-manifest &lt;file.bdm&gt;</code></td><td>Full-disk restore from .bdm (restore only).</td></tr>
+          <tr><td><code>--format raw|vhd|vhd-dynamic|vhdx|vhdx-dynamic</code></td><td>Output format (restore). Default vhdx-dynamic.</td></tr>
+          <tr><td><code>--out-size &lt;size&gt;</code></td><td>Output size in bytes or K/M/G/T (restore).</td></tr>
+          <tr><td><code>--extra-free &lt;size&gt;</code></td><td>Add free space to volume (restore, volume/bootable only).</td></tr>
+          <tr><td><code>--boot</code></td><td>Build bootable GPT from C: manifest. Uses boot data from the repo's <code>repo\boot\</code> folder first, then falls back to vanilla boot images from the bsafe.exe <code>boot\</code> folder.</td></tr>
+          <tr><td><code>--best-effort</code></td><td>Zero-fill missing chunks; report gaps (restore, get).</td></tr>
+          <tr><td><code>--restore-workers N</code></td><td>Worker threads for restore (0 = auto).</td></tr>
+          <tr><td><code>--restore-pack-order</code></td><td>Restore in pack order (fewer seeks).</td></tr>
+          <tr><td><code>--wrap-volume-disk</code></td><td>Single volume: write GPT + one partition so Windows can mount.</td></tr>
+          <tr><td><code>get --repo ... --path &lt;\path\in\volume&gt; --out &lt;file&gt;</code></td><td>Extract one file from a restore point. Choice: <code>--latest</code> | <code>--manifest</code> | <code>--at</code>.</td></tr>
+          <tr><td><code>browse --repo ... [--latest|--manifest|--at]</code></td><td>Catalog browser: interactive picker, <code>--path</code> search, or <code>--list-dir</code> for GUI. No pack reads.</td></tr>
+          <tr><td><code>mount --repo ... [--latest|--manifest|--at]</code></td><td>Run interactive CLI browser (ls, cd, find, get) for backup.</td></tr>
+          <tr><td><code>list --repo &lt;path&gt;</code></td><td>List volume manifests (source size and backup stored in repo). Optional: <code>--filter-volume C:</code>, <code>--list-disks</code>.</td></tr>
+          <tr><td><code>list-disk-volumes --repo ... --disk-manifest &lt;bdm&gt;</code></td><td>List volumes inside a disk manifest; tab <code>VOL</code> lines with source and backup sizes.</td></tr>
+          <tr><td><code>show-machine-info --repo ... [--latest|--manifest|--at]</code></td><td>Print machine_info from a manifest (cores, NICs, disks).</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Group 4: Verify</h3>
+      <table>
+        <thead><tr><th>Option</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>verify --repo ... (--latest|--manifest|--at)</code></td><td>Validate manifest chunks. Exit 0 OK, 3 bad.</td></tr>
+          <tr><td><code>--check-seal</code></td><td>Verify the manifest seal if present (v2 <code>manifest_sha256</code> or legacy v1 <code>stream_sha256</code>). v2 is computed from manifest entries (cheap, no pack reads). v1 is recomputed by reading and hashing every chunk's plaintext from the pack.</td></tr>
+          <tr><td><code>--quick</code></td><td>Metadata-only (no chunk hash).</td></tr>
+          <tr><td><code>--pack-hash</code></td><td>Hash packs referenced by manifest; compare to trailer.</td></tr>
+          <tr><td><code>--pack-hash-all</code></td><td>Hash all packs in repo.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Group 5: Repo management (status, cleanup, gc, repack)</h3>
+      <table>
+        <thead><tr><th>Command</th><th>Options</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>status --repo &lt;path&gt;</code></td><td><code>--cleanup-stale</code> <code>--plan-cleanup</code> <code>--telemetry</code></td><td>Lock, index, packs, incomplete. Optional: remove stale incomplete, or show what cleanup would do.</td></tr>
+          <tr><td><code>cleanup --repo &lt;path&gt;</code></td><td><code>--dry-run</code> <code>--telemetry</code></td><td>Remove stale incomplete attempts. Refuses if repo locked.</td></tr>
+          <tr><td><code>gc --repo &lt;path&gt;</code></td><td><code>--keep-days N</code> <code>--no-keep-latest</code></td><td>Apply retention: delete old manifests and unreferenced pack data. Retention from bsafe.bst if no <code>--keep-days</code>.</td></tr>
+          <tr><td><code>repack --repo &lt;path&gt;</code></td><td><code>--keep-days N</code> <code>--no-keep-latest</code> <code>--pack-mib N</code> <code>--password ...</code></td><td>Rewrite packs to keep only live chunks. Frees space. Needs password if repo encrypted.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Group 6: Recovery and repo database (bsafe.bst)</h3>
+      <table>
+        <thead><tr><th>Command</th><th>Options</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>put-details</code></td><td><code>[--repo &lt;path&gt;]</code></td><td>Save machine identity to bsafe.bst at repo root. Uses stored backup path if no <code>--repo</code> (unless <code>--no-reg</code>). Backup does this at the start of each run unless <code>--no-details</code>.</td></tr>
+          <tr><td><code>get-details</code></td><td><code>[--repo &lt;path&gt;]</code></td><td>Load and display bsafe.bst: details, latest, retention, repo size, list of snapshots.</td></tr>
+          <tr><td><code>set-retention</code></td><td><code>--repo &lt;path&gt; --keep-days &lt;N&gt;</code></td><td>Write retention to bsafe.bst. gc and backup --gc-after use it when --keep-days not passed.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Group 7: Paths and credentials (registry / Credential Manager)</h3>
+      <table>
+        <thead><tr><th>Command</th><th>Options</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>set-backup-path</code></td><td><code>[--repo &lt;path&gt;]</code></td><td>With --repo: store path in registry. Without: print stored path.</td></tr>
+          <tr><td><code>set-backup-credentials</code></td><td><code>--user ... [--pass ...]</code></td><td>Store credentials for stored backup path (UNC).</td></tr>
+          <tr><td><code>add-destination</code></td><td><code>--name &lt;label&gt; --repo &lt;path&gt;</code></td><td>Store named destination (label to path).</td></tr>
+          <tr><td><code>delete-destination</code></td><td><code>--name &lt;label&gt;</code></td><td>Remove a named destination.</td></tr>
+          <tr><td><code>list-destinations</code></td><td>none</td><td>Print all destination names and paths.</td></tr>
+          <tr><td><code>add-user</code></td><td><code>--name &lt;destination&gt; --user ... [--pass ...]</code></td><td>Store credentials for a UNC destination.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Group 8: Diagnostics</h3>
+      <table>
+        <thead><tr><th>Command</th><th>Options</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>diag vss</code></td><td><code>[--volume C:]</code> <code>[--telemetry]</code></td><td>Test VSS snapshot (admin). Optional volume.</td></tr>
+          <tr><td><code>diag selftest</code></td><td><code>[--telemetry]</code></td><td>Self-test: backup/verify/restore to temp dir (no admin).</td></tr>
+          <tr><td><code>diag audit</code></td><td><code>[--repo &lt;path&gt;]</code> <code>[--telemetry]</code></td><td>Readiness checklist; optional repo checks.</td></tr>
+          <tr><td><code>diag rebuild-index</code></td><td><code>--repo &lt;path&gt;</code></td><td>Rebuild index.bsi from pack trailers (recovery).</td></tr>
+          <tr><td><code>report</code></td><td><code>--repo &lt;path&gt;</code> <code>[--count N]</code> <code>[--telemetry]</code></td><td>Show recent operation reports from repo/reports/.</td></tr>
+          <tr><td><code>set-server</code></td><td><code>[--repo &lt;path&gt;]</code> <code>--server-url &lt;url&gt;</code> <code>--api-key &lt;key&gt;</code> <code>[--dont-verify-cert]</code> <code>[--pairing-secret &lt;secret&gt;]</code></td><td>Configure Manager, register via <code>/api/register</code>, store credentials in HKLM. Optional repo URL override in <code>bsafe.bst</code>. See <a href="DOCUMENTATION_SERVER.html">server docs</a>.</td></tr>
+          <tr><td><code>unset-server</code></td><td><code>[--repo &lt;path&gt;]</code></td><td>Remove Manager config and call <code>/api/unregister</code> when possible.</td></tr>
+          <tr><td><code>poll-server</code></td><td><code>[--repo &lt;path&gt;]</code></td><td>Poll Manager for remote commands (requires licensed remote permission).</td></tr>
+          <tr><td><code>report-email-get</code></td><td>none or <code>[--telemetry]</code></td><td>Print report email/SMTP/OAuth settings from HKLM.</td></tr>
+          <tr><td><code>report-email-set</code></td><td><code>--report-email-to</code> <code>--report-smtp-host</code> plus SMTP/OAuth options</td><td>Save report email config to HKLM (see <code>bsafe.exe report-email-set --help</code>).</td></tr>
+          <tr><td><code>report-email-clear</code></td><td>none</td><td>Remove report email config from HKLM.</td></tr>
+          <tr><td><code>report-email-test</code></td><td>none</td><td>Send a test email using current registry settings.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Group 9: Boot data (for restore --boot)</h3>
+      <table>
+        <thead><tr><th>Command</th><th>Options</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>save-efi</code></td><td><code>[--volume C:]</code> <code>[--disk &lt;N&gt;]</code></td><td>Manually extract ESP and MSR to boot\esp.img and boot\msr.img next to bsafe.exe. Note: backup now automatically captures boot data to the repo's <code>boot\</code> folder, so this is mainly useful for pre-populating vanilla boot images.</td></tr>
+        </tbody>
+      </table>
+      <div class="note">During backup, BSAFE automatically reads the ESP and MSR partitions from the source disk and saves them to <code>&lt;repo&gt;\repo\boot\esp.img</code> and <code>&lt;repo&gt;\repo\boot\msr.img</code>. The <code>restore --boot</code> command checks the repo's boot folder first, then falls back to the local bsafe.exe boot folder.</div>
+
+      <h3>Quick reference: which command needs what</h3>
+      <table>
+        <thead><tr><th>Command</th><th>Requires --repo?</th><th>Requires --volume or --disk?</th><th>Requires --out?</th><th>Manifest choice</th></tr></thead>
+        <tbody>
+          <tr><td>backup</td><td>Yes (or --destination)</td><td>Yes (one of --volume or --disk)</td><td>No</td><td>N/A</td></tr>
+          <tr><td>get</td><td>Yes</td><td>No</td><td>Yes</td><td>--latest | --manifest | --at</td></tr>
+          <tr><td>browse</td><td>Yes</td><td>No</td><td>No</td><td>--latest | --manifest | --at</td></tr>
+          <tr><td>mount</td><td>Yes</td><td>No</td><td>No</td><td>--latest | --manifest | --at</td></tr>
+          <tr><td>restore</td><td>Yes</td><td>No</td><td>Yes</td><td>--latest | --manifest | --at | --disk-manifest</td></tr>
+          <tr><td>verify</td><td>Yes</td><td>No</td><td>No</td><td>--latest | --manifest | --at</td></tr>
+          <tr><td>list</td><td>Yes</td><td>No</td><td>No</td><td>N/A (lists all)</td></tr>
+          <tr><td>show-machine-info</td><td>Yes</td><td>No</td><td>No</td><td>--latest | --manifest | --at</td></tr>
+          <tr><td>status</td><td>Yes</td><td>No</td><td>No</td><td>N/A</td></tr>
+          <tr><td>cleanup</td><td>Yes</td><td>No</td><td>No</td><td>N/A</td></tr>
+          <tr><td>gc</td><td>Yes</td><td>No</td><td>No</td><td>N/A</td></tr>
+          <tr><td>repack</td><td>Yes</td><td>No</td><td>No</td><td>N/A</td></tr>
+          <tr><td>put-details</td><td>Yes or stored path</td><td>No</td><td>No</td><td>N/A</td></tr>
+          <tr><td>get-details</td><td>Yes or stored path</td><td>No</td><td>No</td><td>N/A</td></tr>
+          <tr><td>set-retention</td><td>Yes</td><td>No</td><td>No</td><td>N/A</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <hr>
+    <section id="repo-layout">
+      <h2>7. Repository layout</h2>
+      <pre><code>&lt;repo&gt;\
+  bsafe.bst                Repo database: details, latest manifest pointer, backup state, retention, USN state, last run summary; optional per-repo Manager URL override (<code>&lt;server&gt;&lt;url&gt;</code> only).
+  repo\
+    manifests\
+      index.bsi            Chunk index (SHA-256 -&gt; pack, offset, length)
+      index.bsi.chk        Optional index checksum
+      MACHINE-C_-TS.bsm    Volume restore points (.bsm)
+      repo.encrypted       Optional; encryption marker (version + 16-byte salt)
+      incomplete\          Temp files during backup write / resume state
+      bitmaps\             Compressed NTFS allocation bitmaps (.bsbitmap), one per backup
+      catalogs\            MFT file catalogs (.bscat), one per backup
+    packs\
+      000001.bspack        Pack files (chunks + trailer)
+      000002.bspack
+    boot\                  Machine-specific boot partition images (captured during backup)
+      esp.img              EFI System Partition image
+      msr.img              Microsoft Reserved Partition image
+    disks\                 Disk manifests (.bdm); created by backup --disk
+    logs\
+      bsafe.log            Application log (rotated by size)
+    gc\                    GC run logs (gc-&lt;ts&gt;.log), created when gc runs
+    reports\               JSON operation reports (backup, restore, verify, gc, repack)
+    repo.lock              Lock file (active operation guard)</code></pre>
+      <p>The top-level directory contains only <code>bsafe.bst</code> and a <code>repo\</code> folder. All data files (manifests, packs, logs, boot images, lock file) live inside <code>repo\</code>. The latest manifest pointer and USN journal state are stored in <code>bsafe.bst</code>. Backup writes new manifests under <code>repo\manifests\</code>, updates the index, and updates <code>bsafe.bst</code>. Disk backups write <code>.bdm</code> files under <code>repo\disks\</code>.</p>
+      <p><strong>Bitmaps</strong> (<code>repo\manifests\bitmaps\</code>): Each backup saves a compressed copy of the NTFS <code>$Bitmap</code>. On the next incremental, BSAFE loads the previous bitmap and XORs it with the current one to detect changed clusters. Files are named to match their manifest (e.g. <code>MACHINE-C_-2026-02-17T120000Z.bsbitmap</code>).</p>
+      <p><strong>Catalogs</strong> (<code>repo\manifests\catalogs\</code>): Each backup enumerates the MFT and saves a compressed file catalog. This enables fast catalog navigation via <code>browse</code> (and the Agent Repo browser) without pack reads, plus interactive extraction via <code>mount</code> and granular recovery (<code>get --path</code>).</p>
+      <p><strong>Boot</strong> (<code>repo\boot\</code>): During volume and disk backups, BSAFE reads the ESP and MSR partitions from the source disk and saves them to the repo. When restoring with <code>--boot</code>, these machine-specific images are used first. If not present, the restore falls back to vanilla boot images in the <code>boot\</code> folder next to <code>bsafe.exe</code>.</p>
+    </section>
+
+    <hr>
+    <section id="logging">
+      <h2>8. Logging and machine protocol</h2>
+      <p>Log to <code>&lt;repo&gt;\repo\logs\bsafe.log</code>. JSON-per-line format (ts, level, pid, tid, component, msg). Rotated at 10 MiB (keep 5).</p>
+      <h3>Machine-readable protocol (v2)</h3>
+      <p>With <code>--telemetry</code>, BSAFE prints tab-separated lines to stdout. Unbuffered, safe for pipe/redirect.</p>
+      <table>
+        <thead><tr><th>Line</th><th>Format</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>PROTO</code></td><td><code>PROTO\t2</code></td><td>First line. Protocol version.</td></tr>
+          <tr><td><code>PHASE</code></td><td><code>PHASE\tname\tcur\ttotal</code></td><td>Current stage (sequential, no interleaving)</td></tr>
+          <tr><td><code>PROGRESS</code></td><td><code>PROGRESS\tcur\ttotal</code></td><td>Byte progress (monotonic within phase)</td></tr>
+          <tr><td><code>STATS2</code></td><td><code>STATS2\tavg\twin\teta_sec\telapsed_sec\teta_human\telapsed_human</code></td><td>Rate (B/s), ETA and elapsed (seconds plus human-readable e.g. 5h2m, 10m42s), ~1/sec</td></tr>
+          <tr><td><code>KEY</code></td><td><code>KEY\tname\tvalue</code></td><td>Named key-value pair</td></tr>
+          <tr><td><code>RESULT</code></td><td><code>RESULT\tOK</code> or <code>RESULT\tFAIL</code></td><td>Last line. Final outcome. If FAIL, an <code>ERROR</code> line follows with the message.</td></tr>
+          <tr><td><code>ERROR</code></td><td><code>ERROR\tmessage</code></td><td>Only after RESULT FAIL</td></tr>
+        </tbody>
+      </table>
+      <h4>Backup phases</h4>
+      <p><code>snapshot</code>, <code>open_snapshot</code>, <code>repo_lock</code>, <code>enumerate_extents</code>, <code>backup_data_parallel</code> or <code>backup_data_sequential</code> or <code>backup_data_rescue</code>, <code>seal</code>, <code>commit</code>, <code>finalize</code></p>
+      <h4>Rescue keys</h4>
+      <p>When <code>--rescue</code> is used and unreadable data is encountered, the backup emits:</p>
+      <p><code>KEY\tRESCUE_BAD_RANGES\t&lt;count&gt;</code>, <code>KEY\tRESCUE_BAD_SECTORS\t&lt;count&gt;</code>, <code>KEY\tRESCUE_BAD_BYTES\t&lt;count&gt;</code>, <code>KEY\tRESCUE_BAD_RANGES_FILE\t&lt;path&gt;</code></p>
+      <div class="note">Unknown line types must be ignored by parsers for forward compatibility.</div>
+    </section>
+
+    <hr>
+    <section id="registry">
+      <h2>9. Registry and settings</h2>
+      <p>Configuration under <strong>HKLM\SOFTWARE\bsafe</strong>. Creating and writing keys requires Administrator rights (same as for VSS).</p>
+      <table>
+        <thead><tr><th>Key</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td>RecoveryInfo\BackupPath</td><td>REG_SZ</td><td></td><td>Stored backup repo path. Used when <code>--repo</code> is omitted for put-details, get-details, set-retention. Set via <code>set-backup-path --repo &lt;path&gt;</code>.</td></tr>
+          <tr><td>Config\DefaultRepo</td><td>REG_SZ</td><td></td><td>Default repo path (config/plans).</td></tr>
+          <tr><td>Config\DefaultChunkKiB</td><td>DWORD</td><td>4096</td><td>Chunk size (config).</td></tr>
+          <tr><td>Config\DefaultPackMiB</td><td>DWORD</td><td>4096</td><td>Max pack size (config).</td></tr>
+          <tr><td>(retention)</td><td>–</td><td>–</td><td>Retention (keep-days, keep-latest) is in repo database <code>bsafe.bst</code> at repo root, not registry. Use set-retention and get-details.</td></tr>
+          <tr><td>Config\LogLevel</td><td>DWORD</td><td>1</td><td>0=Debug 1=Info 2=Warn 3=Error</td></tr>
+        </tbody>
+      </table>
+      <p>Named destinations: <code>HKLM\SOFTWARE\bsafe\Destinations\&lt;label&gt;</code>. Use <code>add-destination</code> / <code>--destination &lt;label&gt;</code>.</p>
+    </section>
+
+    <hr>
+    <section id="security">
+      <h2>10. Credentials, encryption, and security</h2>
+      <h3>Encryption at rest</h3>
+      <p>With <code>backup --encrypt --password ...</code>, chunk payloads in pack files are encrypted (AES-256-GCM). The index and manifests stay plaintext so structure and deduplication work without the key. Only blob data in packs is encrypted.</p>
+      <ul>
+        <li><strong>Cipher</strong>: AES-256-GCM (BCrypt). 12-byte IV per chunk, 16-byte tag. IV is random and unique per chunk.</li>
+        <li><strong>Key derivation</strong>: PBKDF2-HMAC-SHA256, 600,000 iterations (default for new repos; stored per-repo so it can be increased), 16-byte per-repo salt. Salt and iteration count are stored in <code>repo\manifests\repo.encrypted</code>.</li>
+        <li><strong>Password</strong>: <code>--password env:VARNAME</code>, <code>--password file:path</code>, <code>--password stdin</code>, or a literal (e.g. <code>--password mysecret</code>). Required for backup with <code>--encrypt</code> and for restore, verify, get, and repack when the repo is encrypted. A literal password may be visible in process listings.</li>
+        <li><strong>Seal</strong>: Stream seal is computed over decrypted plaintext so <code>verify --check-seal</code> validates content integrity for encrypted repos.</li>
+      </ul>
+      <p><code>list</code> and <code>status</code> work without the password. <code>gc</code> works without the password (it does not read chunk payloads).</p>
+      <h3>Credentials</h3>
+      <ul>
+        <li>Repo encryption passwords are not stored in the registry. Use <code>--password file:path</code>, <code>env:VAR</code>, or a literal (e.g. <code>--password mysecret</code>) in scripts or on the command line; literal passwords may be visible in process listings.</li>
+        <li>UNC credentials (for backup/restore to network shares) are stored in Windows Credential Manager. Passwords are never stored in the registry.</li>
+        <li><code>repo.lock</code> ensures only one process uses a repo at a time. Stale locks (dead PID) are auto-removed.</li>
+      </ul>
+      <h3>Recovery kit and offline escrow</h3>
+      <p>For encrypted repositories, <code>recovery-kit export</code> writes operator metadata (no repo secrets). <code>recovery-kit escrow-create</code> wraps the repo symmetric key in a <code>.bsescrow</code> file protected by a separate recovery passphrase. Runtime commands accept <code>--recovery-escrow</code> (alias <code>--escrow-file</code>) and <code>--recovery-password</code> with the same sourcing as <code>--password</code>. End-user guide: <a href="USER_RECOVERY_KIT_AND_ESCROW.html">USER_RECOVERY_KIT_AND_ESCROW.html</a>. Developer detail: <a href="../developer/CREDENTIALS_AND_PASSWORDS.html">CREDENTIALS_AND_PASSWORDS.html</a>.</p>
+
+    <hr>
+    <section id="exit-codes">
+      <h2>11. Exit codes</h2>
+      <table>
+        <thead><tr><th>Code</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td>0</td><td>Success</td></tr>
+          <tr><td>1</td><td>Non-fatal failure (e.g. audit issues, missing manifests dir)</td></tr>
+          <tr><td>2</td><td>Fatal error (exception or validation failure)</td></tr>
+          <tr><td>3</td><td>Verify: missing or corrupt chunks / seal mismatch</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <hr>
+    <section id="examples">
+      <h2>12. Examples</h2>
+      <pre><code># ---- Backup ----
+
+# Backup C: (no encryption, automatic incremental on subsequent runs)
+bsafe.exe backup --repo E:\backups --volume C:
+
+# Backup C: with encryption
+bsafe.exe backup --repo E:\backups --volume C: --encrypt --password env:BSAFE_PASS
+
+# Backup with resume support (can Ctrl+C and continue later)
+bsafe.exe backup --repo E:\backups --volume C: --resume
+
+# Force full backup (ignore previous manifest, write all chunks again)
+bsafe.exe backup --repo E:\backups --volume C: --full
+
+# Rescue backup from damaged disk (zero-fill unreadable blocks)
+bsafe.exe backup --repo E:\backups --volume C: --rescue
+
+# Backup and run retention cleanup afterwards
+bsafe.exe backup --repo E:\backups --volume C: --gc-after
+
+# Backup C: and skip standard transient files/folders
+bsafe.exe backup --repo E:\backups --volume C: --no-transient
+
+# Backup C: and exclude only selected rules (1=pagefile,2=hiberfil,5=temp,6=recycle bin)
+bsafe.exe backup --repo E:\backups --volume C: --exclude 1,2,5,6
+
+# Backup C: and exclude a specific folder subtree by path
+bsafe.exe backup --repo E:\backups --volume C: --exclude "C:\Folder\subfolder\"
+
+# Backup to UNC share
+bsafe.exe backup --repo \\NAS\backup --volume C: --connect \\NAS\backup --user DOMAIN\user
+
+# Full disk backup
+bsafe.exe backup --repo E:\backups --disk 0
+
+
+# ---- Verify ----
+
+# Verify latest (non-encrypted)
+bsafe.exe verify --repo E:\backups --latest --check-seal
+
+# Verify latest (encrypted repo)
+bsafe.exe verify --repo E:\backups --latest --check-seal --password env:BSAFE_PASS
+
+
+# ---- List restore points ----
+
+# List all restore points
+bsafe.exe list --repo E:\backups
+
+# List only C: volume restore points
+bsafe.exe list --repo E:\backups --filter-volume C:
+
+# List disk manifests too
+bsafe.exe list --repo E:\backups --list-disks
+
+# Volumes inside a disk manifest (WinPE: bsafe_recovery.exe)
+bsafe.exe list-disk-volumes --repo E:\backups --disk-manifest MYPC-disk0-2026-04-01T12-00-00Z.bdm
+
+
+# ---- Restore ----
+
+# Restore latest (non-encrypted, default: dynamic VHDX)
+bsafe.exe restore --repo E:\backups --latest --out D:\restore\C
+
+# Restore latest (encrypted repo)
+bsafe.exe restore --repo E:\backups --latest --out D:\restore\C --password env:BSAFE_PASS
+
+# Restore a specific date (picks manifest at or before that timestamp)
+bsafe.exe restore --repo E:\backups --at 2026-02-10 --out D:\restore\C
+
+# Restore a specific manifest by name
+bsafe.exe restore --repo E:\backups --manifest MACHINE-C_-2026-02-10T143000Z.bsm --out D:\restore\C
+
+# Restore to VHD (mountable in Windows)
+bsafe.exe restore --repo E:\backups --latest --out D:\restore\C.vhd --format vhd
+
+# Restore to raw image
+bsafe.exe restore --repo E:\backups --latest --out D:\restore\C.img --format raw
+
+# Restore with custom size (shrink or grow)
+bsafe.exe restore --repo E:\backups --latest --out D:\restore\C --out-size 80G
+
+# Restore bootable disk from C: backup (uses machine's own boot data from repo)
+bsafe.exe restore --repo E:\backups --latest --boot --out D:\restore\bootable.vhdx
+
+# Full disk restore to VHD
+bsafe.exe restore --repo E:\backups --disk-manifest E:\backups\repo\disks\MACHINE-disk0.bdm --out D:\disk0.vhd --format vhd
+
+# Raw restore to physical disk (Administrator required)
+bsafe.exe restore --repo E:\backups --disk-manifest E:\backups\repo\disks\MACHINE-disk0.bdm --out \\.\PhysicalDrive1 --format raw
+
+
+# ---- Browse and extract files ----
+
+# Browse files in the latest backup (catalog-only, fast)
+bsafe.exe browse --repo E:\backups --latest
+
+# Interactive command-line browser (ls, cd, find, get, quit)
+bsafe.exe mount --repo E:\backups --latest
+
+# Specific date
+bsafe.exe mount --repo E:\backups --at 2026-02-10
+
+# Encrypted repo
+bsafe.exe mount --repo E:\backups --latest --password env:BSAFE_PASS
+
+# Extract a single file directly (no interactive session)
+bsafe.exe get --repo E:\backups --latest --path "\Users\Admin\Documents\report.pdf" --out C:\Recovery\report.pdf
+
+# Extract from a specific date
+bsafe.exe get --repo E:\backups --at 2026-02-10 --path "\Users\Admin\Documents\report.pdf" --out C:\Recovery\report.pdf
+
+
+# ---- Retention and repo management ----
+
+# Set retention (stored in bsafe.bst, used by gc/repack automatically)
+bsafe.exe set-retention --repo E:\backups --keep-days 30
+
+# Run garbage collection (uses retention from bsafe.bst)
+bsafe.exe gc --repo E:\backups
+
+# Repack to reclaim space (encrypted repos need password)
+bsafe.exe repack --repo E:\backups
+bsafe.exe repack --repo E:\backups --password env:BSAFE_PASS
+
+# Check repo health
+bsafe.exe status --repo E:\backups
+
+
+# ---- Reporting and dashboard ----
+
+# View recent operation reports
+bsafe.exe report --repo E:\backups
+bsafe.exe report --repo E:\backups --count 10
+
+# Configure agent to push reports to a dashboard server (HTTPS)
+bsafe.exe set-server --server-url https://dashboard:8443 --api-key YOUR_KEY
+
+# For self-signed certs, add --dont-verify-cert
+bsafe.exe set-server --server-url https://dashboard:8443 --api-key YOUR_KEY --dont-verify-cert
+
+# Optional repo-scoped override
+bsafe.exe set-server --repo E:\backups --server-url https://dashboard:8443 --api-key YOUR_KEY
+
+# See DOCUMENTATION_SERVER.html for server setup examples
+
+
+# ---- Diagnostics and machine info ----
+
+bsafe.exe diag selftest
+bsafe.exe diag vss --volume C:
+bsafe.exe diag audit --repo E:\backups
+bsafe.exe show-machine-info --repo E:\backups --latest
+
+# Save/view machine identity in repo database
+bsafe.exe put-details --repo E:\backups
+bsafe.exe get-details --repo E:\backups</code></pre>
+    </section>
+
+    <hr>
+    <section id="troubleshooting">
+      <h2>13. Troubleshooting</h2>
+      <h3>"Repo is locked"</h3>
+      <p>Another BSAFE process is using the repo. BSAFE auto-removes stale locks (dead PIDs). If it persists, delete <code>repo\repo.lock</code> manually.</p>
+      <h3>"Access denied" / needs Administrator</h3>
+      <p>VSS snapshot creation and registry access (config, recovery info, destinations) require elevation. BSAFE uses <code>HKLM\SOFTWARE\bsafe</code>; run from an Administrator terminal.</p>
+      <h3>"Index checksum mismatch"</h3>
+      <p>Common after a crash. BSAFE logs a warning and proceeds with per-record CRC validation (safe). Only a concern if per-record CRCs also fail.</p>
+      <h3>"Missing chunk in index"</h3>
+      <p>A manifest references data not in the index. Pack or index may be lost. Use an older manifest or restore from another backup.</p>
+      <h3>Verify exit code 3</h3>
+      <p>One or more blocks are corrupt or missing. Check the log for affected chunk hashes.</p>
+      <h3>Slow backup on USB</h3>
+      <p>BSAFE uses periodic flushing (every 64 MiB) to balance safety and speed. If the drive is still slow, check USB port (use USB 3.0+), try a different cable, or ensure the drive is not in power-saving mode.</p>
+    </section>
+
+    <hr>
+    <section id="recovery">
+      <h2>14. Recovery features</h2>
+
+      <h3>Recovery kit and escrow (encrypted repos)</h3>
+      <p>Use <code>recovery-kit export</code> for a non-secret operator checklist and <code>recovery-kit escrow-create</code> for a <code>.bsescrow</code> offline envelope. On the desktop agent, the <strong>Manage</strong> tab runs supported subcommands through the service into <code>%ProgramData%\BSAFE\Agent\Escrow</code>. See <a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a> and <a href="#recovery-kit-command">section 6 (recovery-kit)</a>.</p>
+
+      <h3>Dedicated PE recovery binary</h3>
+      <p>BSAFE includes a dedicated recovery build target that produces <code>bsafe_recovery.exe</code> (Configuration: <code>Recovery|x64</code>). This binary is compile-time stripped to recovery-safe commands and is intended for WinPE or break-glass restore environments.</p>
+      <p><strong>Available commands in bsafe_recovery.exe:</strong> <code>restore</code>, <code>list</code>, <code>verify</code>, <code>get</code>, <code>help</code>, <code>version</code> (recovery ISO SKU; no <code>backup</code>). Full <code>bsafe.exe</code> with <code>--recovery-mode</code> can also run <code>backup</code> without a license check.</p>
+      <p><strong>Not included:</strong> licensing mutation commands, reporting, plan management, mount/browse shell, gc/repack, and other admin/runtime commands.</p>
+      <pre><code># Build dedicated recovery binary
+msbuild BSAFE.sln /t:bsafe /p:Configuration=Recovery /p:Platform=x64
+
+# Output
+artifacts\native\x64\Recovery\bsafe_recovery.exe</code></pre>
+      <p>For a WinPE rescue <strong>ISO</strong> or <strong>USB</strong> with the recovery GUI, use the automated script and ADK steps in <a href="../developer/bsafe/PE_RECOVERY.html">PE Recovery Guide</a>.</p>
+
+      <h3>Recovery mode policy</h3>
+      <p><code>bsafe_recovery.exe</code> always runs in recovery policy mode (stripped command set). Full <code>bsafe.exe</code> accepts <code>--recovery-mode</code> for the same idea: allowed commands are not license-gated because the repository was created under a licensed backup. A normal session still needs activation to run <code>backup</code> (and other licensed operations) without <code>--recovery-mode</code>.</p>
+      <pre><code># Restore without license activation (read-only recovery commands never require a license)
+bsafe_recovery.exe restore --repo E:\backups --latest --out D:\restore\disk.vhdx
+
+# Backup to an existing repo from WinPE / break-glass (no license check in recovery mode)
+bsafe.exe backup --repo E:\backups --volume C: --recovery-mode</code></pre>
+
+      <h3>Bootable restore from C: only</h3>
+      <p><code>restore --boot</code> builds a full GPT disk (ESP + MSR + Windows partition) from a C: volume manifest.</p>
+      <p><strong>Boot data sources (checked in order):</strong></p>
+      <ol>
+        <li><strong>Repo boot folder</strong> (<code>&lt;repo&gt;\repo\boot\esp.img</code>, <code>&lt;repo&gt;\repo\boot\msr.img</code>): During backup, BSAFE automatically captures the ESP and MSR partitions from the source disk and saves them in the repo. This means the restore uses the actual machine's own boot files.</li>
+        <li><strong>bsafe.exe boot folder</strong> (<code>boot\esp.img</code> next to bsafe.exe): Falls back to vanilla boot images if the repo has no boot data (e.g. backups made before this feature).</li>
+      </ol>
+      <p>Output is a bootable disk image. Use <code>--out-size</code> or <code>--extra-free</code> to change the output size (e.g. add free space for Windows to extend). You can also use <code>save-efi</code> to manually capture boot data to the local <code>boot\</code> folder.</p>
+      <h3>Machine details</h3>
+      <p><code>bsafe.bst</code> at repo root is the backup repo's database: the place to put and get details. Backup writes machine identity there at the start of each run unless <code>--no-details</code>; <code>put-details</code> does the same on demand. <code>get-details</code> loads and displays those details (computer name, domain, NICs, GPUs, boot type, physical disks, volumes, system volume, EFI partition; XML with latest manifest pointer and system info). Details are not stored in the registry. Backup and restore use the same file for the latest manifest pointer (<code>--latest</code>).</p>
+      <h3>Machine info in manifests</h3>
+      <p>Each backup manifest can include a <code>machine_info</code> line (cores, arch, computer name, network adapters with MACs, disks/partitions/volumes). Use <code>bsafe.exe show-machine-info --repo &lt;path&gt; --latest</code> to print it when creating a Hyper-V VM manually or planning a restore. Restore does not depend on this line; it is for reference only.</p>
+    </section>
+
+    <hr>
+    <section id="performance">
+      <h2>15. Performance</h2>
+      <ul>
+        <li><strong>Backup</strong>: Without <code>--resume</code> or <code>--rescue</code>, uses parallel reader/hasher threads for higher throughput. With <code>--resume</code> or <code>--rescue</code>, uses sequential path (slower, but can save/resume cursor or handle read errors). Pack writes are batched with periodic 64 MiB flush intervals for USB/network performance.</li>
+        <li><strong>Incremental I/O</strong>: Incremental backups automatically use the NTFS USN journal to skip reading unchanged regions from the snapshot. Only extents of files that changed since the last backup are read and hashed. Unchanged chunks are reused directly from existing pack files in the repo. Combined with bitmap XOR change detection, this provides near-zero false positives while catching all changes, even those that bypass the filesystem (raw writes, defrag, journal wraps).</li>
+        <li><strong>Restore</strong>: 4 parallel reader threads overlap pack reads with image writes via a bounded queue. Designed for max throughput when repo and output are on different drives.</li>
+        <li><strong>Deduplication</strong>: Chunks are SHA-256 indexed. When bsafe.bst has a latest manifest for the same volume, backup runs incrementally: only chunks whose content changed are written to the pack; unchanged chunks are skipped. The second and later runs therefore grow the repo only by changed data. Use <code>--full</code> to force writing every chunk again.</li>
+        <li><strong>Granular recovery</strong>: The <code>browse</code> command uses the pre-built file catalog and performs no pack reads, so browsing is near-instant. Use the BSAFE Agent Repo browser (Recover) or <code>mount</code> (interactive CLI) to browse and extract files on demand; no temp image or full restore required.</li>
+      </ul>
+    </section>
+
+    <hr>
+    <section id="plans-licensing">
+      <h2>16. Plans and licensing</h2>
+      <h3>Plan-based backup on one client</h3>
+      <p>BSAFE supports multiple backup plans per repo. Plans are stored in <code>bsafe.bst</code> under <code>&lt;plans&gt;</code>. Each plan can be run explicitly, and operations can resolve plan settings with <code>--plan</code>.</p>
+      <pre><code># Add an incremental volume plan
+bsafe.exe plan-add --repo E:\backups --name os-c --plan-type incremental --volume C:
+
+# Add a bare metal plan
+bsafe.exe plan-add --repo E:\backups --name disk0 --plan-type bare_metal --disk 0
+
+# List plans
+bsafe.exe plan-list --repo E:\backups
+
+# Run one plan now
+bsafe.exe plan-run --repo E:\backups --name os-c
+
+# Or run backup by plan name
+bsafe.exe backup --repo E:\backups --plan os-c</code></pre>
+
+      <h3>License requirement and activation</h3>
+      <p><strong>Standard agent (bsafe.exe):</strong> <code>backup</code>, <code>gc</code>, <code>repack</code>, <code>mount</code>, <code>status</code>, <code>report</code>, <code>recovery-kit</code>, and most other mutating or operational commands require an activated machine license. <strong>Recovery-side read-only commands</strong> (<code>restore</code>, <code>list</code>, <code>verify</code>, <code>get</code>, <code>browse</code>, <code>export-wim</code>) do not require a license on the full agent. <code>repo-preview</code> and <code>list-disk-volumes</code> are available on the PE recovery build (<code>bsafe_recovery.exe</code>) only. <code>help</code> and <code>version</code> never require a license.</p>
+      <p><strong>Recovery mode (<code>--recovery-mode</code>):</strong> extends the same idea to <code>backup</code> without a license check, for WinPE and break-glass scenarios. A normal desktop session should still activate to run <code>backup</code> without <code>--recovery-mode</code>.</p>
+      <p>The license is <strong>bound to the current machine</strong> (Windows computer name). Copying the repo to another PC does not allow that PC to use the same license; the client detects the machine mismatch and refuses to run. Refresh requests send the current machine id so the server can reject cloned installs.</p>
+      <p>BSAFE activates against the licensing server, caches the entitlement in the Windows registry (machine-wide cache key), and enforces policy locally. This supports service installs and temporary offline operation until the token nears expiry.</p>
+      <pre><code># Activate license and cache entitlement token (required before using the repo)
+bsafe.exe license-activate --license-server https://license.example.com --license-key YOUR_LICENSE_KEY
+
+# Show cached policy
+bsafe.exe license-status
+
+# Manual refresh (service installs can schedule this)
+bsafe.exe license-refresh</code></pre>
+      <p><strong>Note:</strong> license cache is machine-level in HKLM. <code>--repo</code> is optional for license commands (e.g. when reporting status for a specific repo).</p>
+      <p><strong>Dev/test TLS bypass:</strong> add <code>--dont-verify-cert</code> to <code>license-activate</code> and/or <code>license-refresh</code> only in dev/test builds compiled with <code>BSAFE_DEV_TLS_BYPASS</code>. Release builds ignore this flag and always verify TLS. Do not use TLS bypass in production.</p>
+      <p><strong>BSAFE Agent (License tab):</strong> the <em>Do not verify cert</em> checkbox is hidden unless an administrator sets <code>HKLM\SOFTWARE\bsafe\Config</code> value <code>ShowLicenseDontVerifyCert</code> (REG_DWORD) to a non-zero value, then restarts <code>bsafe_ui.exe</code>.</p>
+
+      <p>If the licensing endpoint changes, you can override it during refresh (and the cache is updated to the new URL):</p>
+      <pre><code>bsafe.exe license-refresh --license-server https://license.example.com</code></pre>
+      <p>To remove the cached machine license (for reprovisioning/testing):</p>
+      <pre><code>bsafe.exe license-clear-cache</code></pre>
+      <p><strong>PE disk:</strong> use the <strong>BSAFE Recovery</strong> build for restore and read-only work against an existing repo without a machine license. To append backups into an existing repo from recovery media, use full <code>bsafe.exe</code> with <code>--recovery-mode</code>. That path does not replace normal desktop activation for day-to-day backups.</p>
+
+      <h3>What is enforced</h3>
+      <ul>
+        <li><code>backup</code> and most other non-readonly operations on a normal install require a valid activated machine license.</li>
+        <li>Recovery-side read-only commands (restore, list, verify, get, browse, etc.) do not require a license.</li>
+        <li><code>backup --disk</code> requires licensed bare metal permission</li>
+        <li><code>backup --delta</code> requires licensed delta permission</li>
+        <li><code>backup --encrypt</code> requires licensed encryption permission</li>
+        <li><code>recovery-kit</code> requires an active license (same class as backup operations when run from the standard agent)</li>
+        <li><code>poll-server</code> requires licensed remote command permission</li>
+        <li>Repo size is limited by entitlement <code>maxRepoBytes</code></li>
+        <li><code>--recovery-mode</code> skips license checks for allowed commands (restore/backup against an existing repo).</li>
+      </ul>
+
+      <h3>Token security model</h3>
+      <p>Entitlements are JWT tokens signed by the licensing server with RS256 private key. The client validates token signature using embedded public key and also validates issuer, audience, and expiry before applying policy. For key rotation and deployment details, see <a href="DOCUMENTATION_LICENSING_SERVER.html">DOCUMENTATION_LICENSING_SERVER.html</a>.</p>
+    </section>
+
+    <hr>
+    <p style="color: var(--text-muted); text-align: center; margin-top: 2rem;">BSAFE v0.0.3 - End of documentation</p>
+  </main>
+</div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

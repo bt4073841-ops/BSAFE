@@ -1,0 +1,30 @@
+#!/bin/sh
+# Load internal storage drivers after live boot (USB squashfs root is already up).
+# Kernel cmdline must NOT blacklist nvme/nvme_core (that blocks modprobe too).
+set +e
+LOG=/run/bsafe-deferred-storage.log
+umask 022
+{
+  echo "bsafe-deferred-storage: start $(date -Is 2>/dev/null || date)"
+  # Intel VMD (many HP/EliteBook): internal NVMe sits behind vmd; without it, no /dev/nvme*.
+  modprobe vmd 2>&1 || true
+  modprobe nvme_core 2>&1 || true
+  modprobe nvme 2>&1 || true
+  echo "bsafe-deferred-storage: loaded modules:"
+  lsmod 2>&1 | grep -E '^(vmd|nvme_core|nvme)[[:space:]]' || echo "(vmd/nvme modules not loaded)"
+  if command -v udevadm >/dev/null 2>&1; then
+    udevadm trigger --subsystem-match=block --action=add 2>&1 || true
+    udevadm settle --timeout=8 2>&1 || true
+  fi
+  echo "bsafe-deferred-storage: block devices:"
+  if command -v lsblk >/dev/null 2>&1; then
+    lsblk -dn -o NAME,TYPE,SIZE,MODEL,TRAN 2>&1 || true
+  fi
+  if [ -r /proc/kmsg ] || command -v dmesg >/dev/null 2>&1; then
+    echo "bsafe-deferred-storage: recent storage kernel messages:"
+    dmesg 2>/dev/null | grep -iE 'vmd|nvme|ata[0-9]|scsi host' | tail -20 || true
+  fi
+  echo "bsafe-deferred-storage: done"
+} >>"$LOG" 2>&1
+chmod 0644 "$LOG" 2>/dev/null || true
+exit 0

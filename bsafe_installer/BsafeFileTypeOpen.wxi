@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DefaultIcon + shell\open for the BSAFE ProgIds.
+     Set BSAFE_FILETYPE_HANDLER to an INSTALLFOLDER path (not [#fileId])
+     before including, e.g. [INSTALLFOLDER]bsafe_ui.exe. Using [#fileId]
+     from a separate component triggers ICE69 even when both are in the
+     same feature. -->
+<Include xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Store\DefaultIcon" Value="$(var.BSAFE_FILETYPE_HANDLER),0" Type="string" KeyPath="yes" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Store\shell\open\command" Value="&quot;$(var.BSAFE_FILETYPE_HANDLER)&quot; &quot;%1&quot;" Type="string" />
+
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.EncryptedStore\DefaultIcon" Value="$(var.BSAFE_FILETYPE_HANDLER),0" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.EncryptedStore\shell\open\command" Value="&quot;$(var.BSAFE_FILETYPE_HANDLER)&quot; &quot;%1&quot;" Type="string" />
+
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Manifest\DefaultIcon" Value="$(var.BSAFE_FILETYPE_HANDLER),0" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Manifest\shell\open\command" Value="&quot;$(var.BSAFE_FILETYPE_HANDLER)&quot; &quot;%1&quot;" Type="string" />
+
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.DiskManifest\DefaultIcon" Value="$(var.BSAFE_FILETYPE_HANDLER),0" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.DiskManifest\shell\open\command" Value="&quot;$(var.BSAFE_FILETYPE_HANDLER)&quot; &quot;%1&quot;" Type="string" />
+
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Binary\DefaultIcon" Value="$(var.BSAFE_FILETYPE_HANDLER),0" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Binary\shell\open\command" Value="&quot;$(var.BSAFE_FILETYPE_HANDLER)&quot; &quot;%1&quot;" Type="string" />
+
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Index\DefaultIcon" Value="$(var.BSAFE_FILETYPE_HANDLER),0" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Index\shell\open\command" Value="&quot;$(var.BSAFE_FILETYPE_HANDLER)&quot; &quot;%1&quot;" Type="string" />
+
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Pack\DefaultIcon" Value="$(var.BSAFE_FILETYPE_HANDLER),0" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Pack\shell\open\command" Value="&quot;$(var.BSAFE_FILETYPE_HANDLER)&quot; &quot;%1&quot;" Type="string" />
+
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Catalog\DefaultIcon" Value="$(var.BSAFE_FILETYPE_HANDLER),0" Type="string" />
+  <RegistryValue Root="HKLM" Key="Software\Classes\BSAFE.Catalog\shell\open\command" Value="&quot;$(var.BSAFE_FILETYPE_HANDLER)&quot; &quot;%1&quot;" Type="string" />
+</Include>

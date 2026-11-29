@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Recovery|x64">
+      <Configuration>Recovery</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{B1E2F3A4-5C6D-7E8F-9012-3456789ABCDE}</ProjectGuid>
+    <RootNamespace>bsafe_engine</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Recovery|x64'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+      <AdditionalIncludeDirectories>..\bsafe\src;..\third_party\curl\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>CURL_STATICLIB;_WIN32_DCOM;NOMINMAX;BSAFE_VERSION_STR=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <AdditionalIncludeDirectories>..\bsafe\src;..\third_party\curl\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>CURL_STATICLIB;_WIN32_DCOM;NOMINMAX;BSAFE_VERSION_STR=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
+      <DebugInformationFormat>None</DebugInformationFormat>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Recovery|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <AdditionalIncludeDirectories>..\bsafe\src;..\third_party\curl\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>CURL_STATICLIB;_WIN32_DCOM;NOMINMAX;BSAFE_RECOVERY_PE;BSAFE_VERSION_STR=&quot;$(BsafeVersion)&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
+      <DebugInformationFormat>None</DebugInformationFormat>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\bsafe\src\backup_state.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_bitmap.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_catalog.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_common.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_compress.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_crypto.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_dhr.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_pe_drivers_capture.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_format.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_license.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_log.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_manifest_chain.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_machine_inventory.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_net.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_preflight.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_report.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_repo.cpp" />
+    <ClCompile Include="..\bsafe\src\repo_recovery_escrow.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_rescue.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_recovery.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_settings.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_smtp.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_virtual_volume.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_volume_id.cpp" />
+    <ClCompile Include="..\bsafe\src\bsafe_vss.cpp" />
+    <ClCompile Include="..\bsafe\src\disk_enum.cpp" />
+    <ClCompile Include="..\bsafe\src\engine_backup.cpp" />
+    <ClCompile Include="..\bsafe\src\engine_restore.cpp" />
+    <ClCompile Include="..\bsafe\src\engine_verify.cpp" />
+    <ClCompile Include="..\bsafe\src\image_writer.cpp" />
+    <ClCompile Include="..\bsafe\src\image_writer_raw.cpp" />
+    <ClCompile Include="..\bsafe\src\image_writer_vhd.cpp" />
+    <ClCompile Include="..\bsafe\src\image_writer_vhdx.cpp" />
+    <ClCompile Include="..\bsafe\src\ntfs_reader.cpp" />
+    <ClCompile Include="..\bsafe\src\ntfs_usedblocks.cpp" />
+    <ClCompile Include="..\bsafe\src\ntfs_usn.cpp" />
+    <ClCompile Include="..\bsafe\src\repo_cleanup.cpp" />
+    <ClCompile Include="..\bsafe\src\storage_backend_local.cpp" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets" />
+</Project>

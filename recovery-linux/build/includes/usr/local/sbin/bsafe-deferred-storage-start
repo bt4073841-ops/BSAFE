@@ -1,0 +1,6 @@
+#!/bin/sh
+# Start NVMe/VMD probe in the background so systemd does not block LightDM on udev settle.
+if [ -x /usr/local/sbin/bsafe-deferred-storage ]; then
+  /usr/local/sbin/bsafe-deferred-storage &
+fi
+exit 0

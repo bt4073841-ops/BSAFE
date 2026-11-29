@@ -1,0 +1,11 @@
+[Unit]
+Description=BSAFE recovery: force logind power key to poweroff
+After=dbus.service lightdm.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/bsafe-apply-logind-powerkey
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,137 @@
+#!/bin/sh
+# One pass: load the Wi-Fi driver that matches PCI hardware and kick udev.
+# Does not start NetworkManager. bsafe-wifi-stack-start owns the daemon.
+set +e
+LOG=/run/bsafe-wifi-driver-probe.log
+log() {
+  printf '%s: %s\n' "$(date -Is 2>/dev/null || date)" "$*" >>"$LOG" 2>/dev/null || true
+}
+umask 022
+
+if command -v rfkill >/dev/null 2>&1; then
+  rfkill unblock wifi 2>/dev/null || true
+  rfkill unblock all 2>/dev/null || true
+fi
+
+if ! command -v modprobe >/dev/null 2>&1; then
+  log "modprobe missing"
+  exit 0
+fi
+
+for m in cfg80211 mac80211; do
+  modprobe "$m" 2>/dev/null || true
+done
+
+lspci_net=""
+if command -v lspci >/dev/null 2>&1; then
+  lspci_net=$(lspci -nn 2>/dev/null | grep -iE 'network|wireless' || true)
+  if [ -n "$lspci_net" ]; then
+    log "lspci: $(echo "$lspci_net" | tr '\n' '; ')"
+  fi
+fi
+
+_load_rtl8852ce() {
+  log "loading RTL8852CE driver chain (rtw89_8852ce)"
+  for m in rtw89_core rtw89_pci rtw89_8852c rtw89_8852ce; do
+    modprobe "$m" 2>/dev/null || true
+  done
+  modprobe rtw88_8852ce 2>/dev/null || true
+  modprobe rtw88_8852c 2>/dev/null || true
+}
+
+_load_intel() {
+  log "loading Intel iwlwifi"
+  modprobe iwlwifi 2>/dev/null || true
+  modprobe iwlmvm 2>/dev/null || true
+}
+
+_load_mediatek() {
+  log "loading MediaTek mt76"
+  modprobe mt7921e 2>/dev/null || true
+  modprobe mt76x2u 2>/dev/null || true
+}
+
+_load_realtek_usb() {
+  log "loading Realtek USB rtw88"
+  modprobe rtw88_8822ce 2>/dev/null || true
+  modprobe rtw88_8821ce 2>/dev/null || true
+}
+
+if echo "$lspci_net" | grep -qE '10ec:c852|10EC:C852'; then
+  _load_rtl8852ce
+elif echo "$lspci_net" | grep -qE '8086:.*\[0280\]|Intel.*Wireless'; then
+  _load_intel
+elif echo "$lspci_net" | grep -qE '14c3:|MediaTek'; then
+  _load_mediatek
+elif echo "$lspci_net" | grep -qi realtek; then
+  _load_rtl8852ce
+  _load_realtek_usb
+elif [ -n "$lspci_net" ]; then
+  log "unknown Wi-Fi PCI; trying common drivers"
+  _load_rtl8852ce
+  _load_intel
+  _load_mediatek
+else
+  log "no Wi-Fi PCI in lspci yet"
+fi
+
+# If PCI device exists but driver did not bind, try manual bind.
+if echo "$lspci_net" | grep -qE '10ec:c852|10EC:C852'; then
+  pci_addr=$(echo "$lspci_net" | grep -oE '^[0-9a-f]{2}:[0-9a-f]{2}\.[0-9]' | head -1)
+  if [ -n "$pci_addr" ]; then
+    dev="0000:${pci_addr}"
+    if [ -d "/sys/bus/pci/devices/$dev" ] && [ ! -d "/sys/bus/pci/devices/$dev/net" ]; then
+      if [ -d /sys/bus/pci/drivers/rtw89_pci ]; then
+        log "binding $dev to rtw89_pci"
+        echo "$dev" > /sys/bus/pci/drivers/rtw89_pci/bind 2>/dev/null || true
+      fi
+    fi
+  fi
+  if [ -f /lib/firmware/rtw89/rtw8852c_fw-1.bin ]; then
+    log "firmware: rtw8852c_fw-1.bin present"
+  else
+    log "WARNING: missing /lib/firmware/rtw89/rtw8852c_fw-1.bin"
+  fi
+fi
+
+already_wlan=""
+if command -v ip >/dev/null 2>&1; then
+  already_wlan=$(ip -br link 2>/dev/null | awk '/^wl/{print $1; exit}')
+fi
+
+# Full settle used to be 25s. The stack wait loop called this every 2s and
+# never reached iwd. Skip settle when a radio is already up; keep retries short.
+if command -v udevadm >/dev/null 2>&1 && [ -z "$already_wlan" ]; then
+  udevadm trigger --subsystem-match=net --action=add 2>/dev/null || true
+  settle_sec=8
+  if [ "${BSAFE_WIFI_PROBE_QUICK:-}" = "1" ]; then
+    settle_sec=3
+  fi
+  if command -v timeout >/dev/null 2>&1; then
+    timeout "$settle_sec" udevadm settle 2>/dev/null || true
+  else
+    udevadm settle --timeout="$settle_sec" 2>/dev/null || true
+  fi
+fi
+
+has_wlan=""
+if command -v ip >/dev/null 2>&1; then
+  has_wlan=$(ip -br link 2>/dev/null | awk '/^wl/{print $1; exit}')
+fi
+
+nm_wifi=0
+if command -v nmcli >/dev/null 2>&1; then
+  if nmcli -t -f DEVICE,TYPE device status 2>/dev/null | grep -q ':wifi$'; then
+    nm_wifi=1
+  fi
+fi
+
+if [ -z "$has_wlan" ]; then
+  log "no wl* netdev yet (NetworkManager lifecycle stays with bsafe-wifi-stack)"
+fi
+
+wl_list=$(ip -br link 2>/dev/null | grep '^wl' || echo "none")
+loaded=$(lsmod 2>/dev/null | awk '/^rtw89_8852ce|^rtw88_8852ce|^iwlwifi/{print $1}' | tr '\n' ' ')
+log "done wl=${wl_list} nm_wifi=${nm_wifi} wifi_mods=${loaded:-none}"
+chmod 0644 "$LOG" 2>/dev/null || true
+exit 0

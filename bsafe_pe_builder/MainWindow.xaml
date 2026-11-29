@@ -1,0 +1,353 @@
+<Window x:Class="Bsafe.PeBuilder.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="BSAFE PE Builder"
+        Height="620" Width="1040"
+        MinHeight="620" MinWidth="1040"
+        ResizeMode="NoResize"
+        SnapsToDevicePixels="True"
+        UseLayoutRounding="True"
+        Background="{StaticResource PeBg}"
+        Foreground="#E8ECF8"
+        WindowStartupLocation="CenterScreen">
+    <Window.Resources>
+        <SolidColorBrush x:Key="PeTopBarBg" Color="#EC161930"/>
+        <SolidColorBrush x:Key="PeGlassBorder" Color="#268050A5"/>
+        <Style x:Key="PeGlassCardSection" TargetType="Border">
+            <Setter Property="Background" Value="#1A1E37"/>
+            <Setter Property="BorderBrush" Value="{StaticResource PeGlassBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="16"/>
+            <Setter Property="Padding" Value="14"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+        </Style>
+        <!-- Recover-style action cards (Segoe MDL2 Assets + title + blurb) -->
+        <Style x:Key="PeHubCardButton" TargetType="Button">
+            <Setter Property="Background" Value="#1A1E37"/>
+            <Setter Property="BorderBrush" Value="#4F6078"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="18"/>
+            <Setter Property="Margin" Value="6,0,6,0"/>
+            <Setter Property="MinHeight" Value="168"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Top"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="CardRoot"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="12"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="CardRoot" Property="Background" Value="#222642"/>
+                                <Setter TargetName="CardRoot" Property="BorderBrush" Value="{StaticResource PeButtonOutlineHover}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="CardRoot" Property="Background" Value="#2A3058"/>
+                                <Setter TargetName="CardRoot" Property="BorderBrush" Value="{StaticResource PeButtonOutlineHover}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="CardRoot" Property="BorderBrush" Value="{StaticResource PeButtonOutlineHover}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="PePanelKicker" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource PeAccent}"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+        <Style x:Key="PePanelTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="17"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="#E8ECF8"/>
+        </Style>
+    </Window.Resources>
+    <Grid x:Name="RootLayout" Background="{StaticResource PeBg}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="{StaticResource PeTopBarBg}" Padding="24,20,24,18" BorderThickness="0">
+            <StackPanel Orientation="Horizontal">
+                <Image x:Name="HeaderBannerImage"
+                       Stretch="Uniform"
+                       MaxWidth="320"
+                       MaxHeight="56"
+                       VerticalAlignment="Top"
+                       SnapsToDevicePixels="True"
+                       RenderOptions.BitmapScalingMode="HighQuality"
+                       Visibility="Collapsed"
+                       ToolTip="BSAFE PE Builder"
+                       AutomationProperties.Name="BSAFE PE Builder"/>
+                <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                    <TextBlock x:Name="HeaderTitleFallback" Text="BSAFE PE Builder" FontSize="22" FontWeight="SemiBold" Visibility="Visible"/>
+                    <TextBlock x:Name="HeaderHintText"
+                               FontSize="13"
+                               Foreground="{StaticResource PeMuted}"
+                               TextWrapping="Wrap"
+                               Margin="0,8,0,0"
+                               Text="Choose a card below to open that step (same idea as Recover in the BSAFE Agent)."/>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="20,16,20,8">
+            <StackPanel>
+                <!-- Hub: icon cards open the detail panels -->
+                <StackPanel x:Name="PeHubPanel">
+                    <TextBlock Text="What do you want to do?" FontSize="16" FontWeight="SemiBold" Foreground="#E8ECF8" Margin="4,0,0,16"/>
+                    <UniformGrid Columns="3" MaxWidth="780" HorizontalAlignment="Center">
+                        <Button x:Name="PeHubBtnSetup" Style="{StaticResource PeHubCardButton}" Click="OnPeHubSetupClick"
+                                ToolTip="ADK checks and Microsoft download links">
+                            <StackPanel>
+                                <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE713;" FontSize="28" Foreground="{StaticResource PeAccent}" Margin="0,0,0,10"/>
+                                <TextBlock Text="Setup" FontSize="14" FontWeight="SemiBold" Foreground="#E8ECF8" Margin="0,0,0,6"/>
+                                <TextBlock Text="Install checks, ADK and WinPE detection, and quick links to Microsoft’s ADK download."
+                                           FontSize="12" Foreground="{StaticResource PeMuted}" TextWrapping="Wrap" LineHeight="18"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="PeHubBtnOutput" Style="{StaticResource PeHubCardButton}" Click="OnPeHubOutputClick"
+                                ToolTip="USB drive or ISO options">
+                            <StackPanel>
+                                <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8B8;" FontSize="28" Foreground="{StaticResource PeAccent}" Margin="0,0,0,10"/>
+                                <TextBlock Text="Choose output" FontSize="14" FontWeight="SemiBold" Foreground="#E8ECF8" Margin="0,0,0,6"/>
+                                <TextBlock Text="USB or ISO, drive list, refresh, and options before you start the build."
+                                           FontSize="12" Foreground="{StaticResource PeMuted}" TextWrapping="Wrap" LineHeight="18"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="PeHubBtnCreate" Style="{StaticResource PeHubCardButton}" Click="OnPeHubCreateClick"
+                                ToolTip="Start the build and view the live log">
+                            <StackPanel>
+                                <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE74E;" FontSize="28" Foreground="{StaticResource PeAccent}" Margin="0,0,0,10"/>
+                                <TextBlock Text="Create media" FontSize="14" FontWeight="SemiBold" Foreground="#E8ECF8" Margin="0,0,0,6"/>
+                                <TextBlock Text="Summary, start build, live log, and advanced script options."
+                                           FontSize="12" Foreground="{StaticResource PeMuted}" TextWrapping="Wrap" LineHeight="18"/>
+                            </StackPanel>
+                        </Button>
+                    </UniformGrid>
+                </StackPanel>
+
+                <!-- Detail: back to hub + one step panel -->
+                <StackPanel x:Name="PeDetailPanel" Visibility="Collapsed">
+                    <Button x:Name="PeBackToHubBtn"
+                            FontSize="13"
+                            Padding="14,8"
+                            Margin="0,0,0,14"
+                            HorizontalAlignment="Left"
+                            Cursor="Hand"
+                            Background="#1E293B"
+                            BorderBrush="#334155"
+                            BorderThickness="1"
+                            Foreground="#E8ECF8"
+                            Click="OnPeHubBackClick">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE72B;" FontSize="14" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="#E8ECF8"/>
+                            <TextBlock Text="All steps" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+
+                    <Border x:Name="PanelSetup" Style="{StaticResource PeGlassCardSection}" Visibility="Collapsed">
+                        <StackPanel>
+                            <Border x:Name="BundledNotePanel" Background="{StaticResource PeCard}" CornerRadius="8" Padding="16" Margin="0,0,0,12" Visibility="Collapsed">
+                                <StackPanel>
+                                    <TextBlock TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource PeMuted}"
+                                               Text="This install includes recovery build files (tools, media, and pre-built recovery binaries). You do not need a separate BSAFE source folder."/>
+                                    <TextBlock x:Name="BundledIntegrityWarning" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,10,0,0"
+                                               FontSize="12" Foreground="#F87171"/>
+                                </StackPanel>
+                            </Border>
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="4"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Background="{StaticResource PeAccent}" CornerRadius="2" Margin="0,4,14,4"/>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Style="{StaticResource PePanelKicker}" Text="STEP 1"/>
+                                    <TextBlock Style="{StaticResource PePanelTitle}" Text="Setup"/>
+                                    <TextBlock Text="Windows ADK and WinPE" FontSize="12" Foreground="{StaticResource PeMuted}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock TextWrapping="Wrap" LineHeight="22" FontSize="13" Foreground="#E8ECF8"
+                                       Text="Install Microsoft’s Windows ADK for your PC’s Windows version. In setup, enable Deployment Tools and Windows Preinstallation Environment (WinPE). Use the same Windows account when installers ask."/>
+                            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                <Button Content="Open Microsoft ADK page" Click="OnMicrosoftAdkClick"/>
+                                <Button Content="BSAFE setup walkthrough" Click="OnSetupDocsClick"/>
+                            </StackPanel>
+                            <TextBlock Text="When the line below is green, the WinPE tools this app needs are present." FontSize="12" Foreground="{StaticResource PeMuted}" TextWrapping="Wrap" Margin="0,16,0,0"/>
+                            <Border Background="{StaticResource PeCard}" CornerRadius="8" Padding="12" Margin="0,10,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="ADK status" FontWeight="SemiBold" FontSize="13"/>
+                                    <TextBlock x:Name="AdkStatusText" TextWrapping="Wrap" Margin="0,8,0,0" LineHeight="20"/>
+                                    <Button Content="Check ADK again" Click="OnRefreshAdkClick" HorizontalAlignment="Left" Margin="0,12,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <Border x:Name="PanelOutput" Style="{StaticResource PeGlassCardSection}" Visibility="Collapsed">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="4"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Background="{StaticResource PeAccent}" CornerRadius="2" Margin="0,4,14,4"/>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Style="{StaticResource PePanelKicker}" Text="STEP 2"/>
+                                    <TextBlock Style="{StaticResource PePanelTitle}" Text="Choose output"/>
+                                    <TextBlock Text="USB or ISO, then pick the target." FontSize="12" Foreground="{StaticResource PeMuted}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource PeMuted}"
+                                       Text="For USB: plug in the stick you want to erase before starting the build. This list includes many drives Windows shows as “fixed” (same idea as Rufus). Refresh the list after you plug in. The finished stick has a BSAFE folder you can read and write (notes, extra files). Put Windows drivers in BSAFE-PE-Drivers, not in BSAFE."/>
+                            <RadioButton x:Name="RbUsb" GroupName="Out" Content="Bootable USB drive" Margin="0,14,0,0" IsChecked="True"
+                                         Foreground="#E8ECF8" Checked="OnOutputModeChanged"/>
+                            <RadioButton x:Name="RbIso" GroupName="Out" Content="ISO file"
+                                         Margin="0,6,0,0" Foreground="#E8ECF8" Checked="OnOutputModeChanged"/>
+
+                            <StackPanel x:Name="UsbPanel" Margin="0,12,0,0">
+                                <TextBlock Text="USB target" FontSize="12" FontWeight="SemiBold" Foreground="#E8ECF8"/>
+                                <TextBlock Text="Includes USB-attached fixed disks, not only “Removable”." FontSize="11" Foreground="{StaticResource PeMuted}" Margin="0,2,0,0"/>
+                                <Grid Margin="0,8,0,0" MinWidth="420" MinHeight="40" HorizontalAlignment="Left">
+                                    <ComboBox x:Name="UsbCombo" MinWidth="420" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                              Foreground="#101224"/>
+                                    <Border x:Name="UsbDriveListLoadingOverlay" Panel.ZIndex="1"
+                                            Background="#E0101224" CornerRadius="6" Visibility="Collapsed"
+                                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="14,10">
+                                            <ProgressBar Width="120" Height="4" IsIndeterminate="True" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                            <TextBlock Text="Loading drives…" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource PeMuted}"/>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                    <TextBlock VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource PeMuted}"
+                                               Text="Or type drive letter:" Margin="0,0,8,0"/>
+                                    <TextBox x:Name="ManualUsbLetter" Width="40" MaxLength="1" VerticalAlignment="Center"
+                                             ToolTip="If your stick does not appear in the list, type its letter (e.g. E), then Refresh USB list."/>
+                                    <CheckBox x:Name="ChkAutoRefreshUsb" Margin="16,0,0,0" Foreground="#E8ECF8" IsChecked="True"
+                                              Content="Keep refreshing the USB list every few seconds" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                    <Button x:Name="RefreshUsbListButton" Content="Refresh USB list" Click="OnRefreshUsbClick"/>
+                                </StackPanel>
+                                <CheckBox x:Name="ChkForceUsb" Margin="0,10,0,0" Foreground="#E8ECF8" IsChecked="False"
+                                          Content="Skip Microsoft's extra USB format prompt after BSAFE confirms the drive (-ForceMedia)"/>
+                            </StackPanel>
+
+                            <StackPanel x:Name="IsoPanel" Margin="0,12,0,0" Visibility="Collapsed">
+                                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource PeMuted}" FontSize="12"
+                                           Text="Choose where to write the .iso file (full path or a path relative to the BSAFE folder that contains tools). The build runs elevated for several minutes."/>
+                                <TextBlock Text="ISO output path" FontSize="12" FontWeight="SemiBold" Foreground="#E8ECF8" Margin="0,12,0,4"/>
+                                <Grid MinWidth="420">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="IsoOutputPathBox" Grid.Column="0" MinHeight="28" Padding="6,4"
+                                             VerticalContentAlignment="Center"
+                                             ToolTip="Example: D:\Images\BSAFE-Recovery.iso or dist\BSAFE-Recovery.iso"
+                                             TextChanged="OnIsoOutputPathTextChanged"/>
+                                    <Button Grid.Column="1" Content="Browse…" Margin="8,0,0,0" Padding="12,6" VerticalAlignment="Center"
+                                            Click="OnBrowseIsoOutputClick"/>
+                                </Grid>
+                                <CheckBox x:Name="ChkForceIso" Margin="0,10,0,0" Foreground="#E8ECF8"
+                                          Content="Overwrite existing ISO if present (-ForceMedia)"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border x:Name="PanelCreate" Style="{StaticResource PeGlassCardSection}" Visibility="Collapsed">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="4"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Background="{StaticResource PeAccent}" CornerRadius="2" Margin="0,4,14,4"/>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Style="{StaticResource PePanelKicker}" Text="STEP 3"/>
+                                    <TextBlock Style="{StaticResource PePanelTitle}" Text="Create media"/>
+                                    <TextBlock Text="Confirm the summary, then start." FontSize="12" Foreground="{StaticResource PeMuted}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Grid>
+                            <Border Background="{StaticResource PeCard}" CornerRadius="8" Padding="12" Margin="0,0,0,14">
+                                <TextBlock x:Name="CreateMediaSummaryText" TextWrapping="Wrap" FontSize="13" LineHeight="22"
+                                           Foreground="#c5cee0"
+                                           Text="Open Choose output to pick USB or ISO and a target. The current build target will appear here."/>
+                            </Border>
+                            <Button x:Name="StartButton" Content="Start build (UAC)" Click="OnStartBuildClick" HorizontalAlignment="Left"
+                                    Padding="20,12" FontSize="14" FontWeight="SemiBold"
+                                    Background="{StaticResource PeAccent}" BorderBrush="#2563EB" Foreground="White"/>
+
+                            <Border x:Name="BuildOutputHost" Background="{StaticResource PeCard}" CornerRadius="8" Padding="12" Margin="0,16,0,0" Visibility="Collapsed" MaxHeight="300">
+                                <StackPanel>
+                                    <TextBlock Text="Live build output" FontWeight="SemiBold" FontSize="13" Foreground="#E8ECF8"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,6,0,6">
+                                        <TextBlock x:Name="BuildSpinnerText" Text="" FontSize="14" Foreground="{StaticResource PeAccent}" VerticalAlignment="Center" Margin="0,0,8,0" Visibility="Collapsed" Width="16"/>
+                                        <TextBlock x:Name="BuildLivePhaseText" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource PeMuted}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <TextBox x:Name="BuildLogTextBox"
+                                             Height="200"
+                                             IsReadOnly="True"
+                                             IsReadOnlyCaretVisible="True"
+                                             AcceptsReturn="True"
+                                             VerticalScrollBarVisibility="Auto"
+                                             HorizontalScrollBarVisibility="Auto"
+                                             FontFamily="Consolas"
+                                             FontSize="11"
+                                             TextWrapping="Wrap"
+                                             Background="#0c1020"
+                                             Foreground="#c5cee0"
+                                             BorderBrush="#2a3550"
+                                             Padding="8,6"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Expander Header="Advanced" Foreground="#E8ECF8" Margin="0,12,0,0">
+                                <StackPanel Margin="0,8,0,0">
+                                    <TextBlock Text="Optional: BSAFE folder override" FontWeight="SemiBold" FontSize="13"/>
+                                    <TextBlock Text="Leave blank to use files next to this app (normal installs) or auto-detect when running from a full source checkout. Only set this if you need a different folder that contains tools/Build-RecoveryIso.ps1."
+                                               FontSize="12" Foreground="{StaticResource PeMuted}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                    <TextBox x:Name="RepoPathBox" Margin="0,8,0,0" MinHeight="28" Padding="6,4"
+                                             ToolTip="Optional. Empty = install folder or auto-detected repo."/>
+                                    <CheckBox x:Name="ChkPublishOnly" Margin="0,12,0,0" Foreground="#E8ECF8"
+                                              Content="Publish only (-SkipIso): MSBuild and dotnet publish, no WinPE media"
+                                              Checked="OnPublishOnlyChanged" Unchecked="OnPublishOnlyChanged"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                        <Button Content="Copy PowerShell command" Click="OnCopyCliClick"/>
+                                        <Button Content="Copy last build log path" Click="OnCopyLastBuildLogPathClick"/>
+                                        <Button Content="Copy diagnostics" Margin="8,0,0,0" Click="OnCopyDiagnosticsClick"
+                                                ToolTip="Repo, PowerShell, ADK tool paths, OS, and support paths for troubleshooting."/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Expander>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <Border Grid.Row="2" Background="{StaticResource PeCard}" CornerRadius="8" Padding="12" Margin="20,10,20,16">
+            <StackPanel>
+                <ProgressBar x:Name="BuildProgressBar" Height="4" IsIndeterminate="True" Visibility="Collapsed" Margin="0,0,0,8"
+                             ToolTip="Activity bar only: it does not show percent complete. Watch the live log above for real steps."/>
+                <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource PeMuted}"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

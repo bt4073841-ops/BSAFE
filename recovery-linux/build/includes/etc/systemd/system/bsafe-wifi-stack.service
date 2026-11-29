@@ -1,0 +1,16 @@
+[Unit]
+Description=BSAFE recovery: Wi-Fi driver prep and NetworkManager
+After=live-config.service dbus.service local-fs.target sysinit.target
+# Parallel with LightDM / recovery-web; must not block graphical boot.
+ConditionPathExists=|/usr/lib/systemd/system/NetworkManager.service
+ConditionPathExists=|/lib/systemd/system/NetworkManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Headroom for bsafe-wifi-ready + systemctl start NetworkManager + one probe.
+TimeoutStartSec=150
+ExecStart=/usr/local/sbin/bsafe-wifi-stack-start
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE Developer Documentation</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Developer documentation</span>
+    <nav class="doc-nav"><a href="../README.html">Docs home</a> &nbsp;|&nbsp; <a href="../user/index.html">User docs</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <h1>Developer documentation</h1>
+      <p class="lead">Architecture, protocols, deployment, security, and API reference for developers and operators.</p>
+
+      <h2>Repository and build</h2>
+      <ul>
+        <li><a href="SOLUTION_REPOSITORY.html">Solution repository guide</a> (what to open, MSBuild vs dotnet, <code>artifacts/</code>, MSIs, clean) &middot; <a href="SOLUTION_REPOSITORY.md">Markdown</a></li>
+      </ul>
+
+      <h2>Operations and deployment</h2>
+      <ul>
+        <li><a href="../operations/CUSTOMER_LAUNCH_CHECKLIST.md">Customer launch checklist</a> (portal, product, commercial)</li>
+        <li><a href="../operations/RECOVERY_HARDWARE_VALIDATION.md">Recovery hardware validation</a> (WinPE drivers, DHR, Linux Secure Boot policy)</li>
+        <li><a href="ops/DEPLOYMENT_RUNBOOK.html">Deployment runbook</a></li>
+        <li><a href="ops/INSTALLER_NOTES.html">Installer and build notes</a></li>
+        <li><a href="ops/RUNTIME_SMOKE_CHECKLIST.html">Runtime smoke checklist</a></li>
+        <li><a href="ops/SECURITY_CHECKLIST.html">Security checklist</a></li>
+        <li><a href="RUNTIME_NOTES.html">Licensing runtime notes</a></li>
+      </ul>
+
+      <h2>Reference</h2>
+      <ul>
+        <li><a href="RELEASE_READINESS.md">Release readiness</a> (risk scenarios and full checklist)</li>
+        <li><a href="CONFIG_REFERENCE.md">Config reference</a> (registry and env vars)</li>
+        <li><a href="CREDENTIALS_AND_PASSWORDS.html">Credentials and passwords</a> (Credential Manager, DPAPI fallback, recovery kit / escrow)</li>
+        <li><a href="SAFETY_HARDENING.md">Safety hardening reference</a> (strict defaults, opt-out flags, manager-before-agent upgrade order)</li>
+        <li><a href="ERROR_HANDLING.md">Error handling</a> (GUI and support)</li>
+        <li><a href="CODEBASE_AUDIT.md">Codebase audit</a> (applied fixes, known gaps, next steps)</li>
+      </ul>
+
+      <h2>Architecture and protocol</h2>
+      <ul>
+        <li><a href="protocol/ARCHITECTURE_BASELINE.html">Architecture baseline</a></li>
+        <li><a href="protocol/PROTOCOL_MESSAGING.html">Messaging protocol</a></li>
+        <li><a href="protocol/IPC_LOCAL_PROTOCOL.html">IPC local protocol</a></li>
+        <li><a href="protocol/HTTP_REMOTE_PROTOCOL.html">HTTP remote protocol</a></li>
+        <li><a href="protocol/UPDATES_DESIGN.html">Update flow</a></li>
+        <li><a href="protocol/DATA_DICTIONARY.html">Data dictionary</a></li>
+        <li><a href="protocol/SECURITY_PROFILE.html">Security profile</a></li>
+        <li><a href="protocol/EMERGENCY_TOKEN_IMPLEMENTATION_PLAN.html">Offline emergency token (retired)</a></li>
+      </ul>
+
+      <h2>Design and product</h2>
+      <ul>
+        <li><a href="ROADMAP.html">Roadmap</a></li>
+        <li><a href="bsafe/ENCRYPTION.html">Encryption at rest</a></li>
+        <li><a href="bsafe/LICENSING.html">Licensing</a></li>
+        <li><a href="bsafe/RESTORE_DISK_SIZE.html">Restore disk size</a></li>
+        <li><a href="bsafe/RETENTION_AND_GC.html">Retention and GC</a></li>
+        <li><a href="bsafe/REPO_SNAPSHOT_AND_SIZE_REPORTING.html">Snapshot listing and backup size (CLI, IPC, UI)</a></li>
+        <li><a href="bsafe/PE_RECOVERY.html">PE / WinPE recovery</a></li>
+        <li><a href="bsafe/BSAFE_LINUX_RECOVERY.html">Linux recovery ISO (live USB, web UI, build, operations)</a> &middot; <a href="bsafe/RECOVERY_LINUX_PORT.md">Port strategy (Markdown)</a></li>
+        <li><a href="bsafe/DHR.html">Different Hardware Restore</a></li>
+        <li><a href="design/MFA_CHANNELS_DESIGN.html">MFA channels design</a></li>
+        <li><a href="design/ONEDRIVE_BACKUP_DESIGN.html">Cloud backup design</a> (cloud folders as backup <em>source</em>)</li>
+        <li><a href="CLOUD_STORAGE_STRATEGY.md">Cloud storage destinations strategy</a> (repo isolation, partner tier, integration gates — deferred)</li>
+        <li><a href="LOCATION_STORAGE_PLAN.md">Location storage plan</a> (technical phases for <code>IRepoStorage</code> and backends)</li>
+        <li><a href="bsafe/STORAGE_BACKEND.html">Storage backend abstraction</a> (<code>StorageBackend</code> interface + local backend; Phase 1 core module)</li>
+        <li><a href="bsafe/FLASHBACK.html">BSAFE Flashback</a> (Explorer MSI + self-service list/get for files; folders later; plan: <a href="SHELL_SELF_SERVICE_RECOVER_PLAN.md">SHELL_SELF_SERVICE_RECOVER_PLAN.md</a>)</li>
+        <li><a href="LIVEGUARD_PLAN.md">LiveGuard plan</a> (open-file rapid local copies; watcher + <code>bsafe_liveguard.msi</code>; not repo CDP)</li>
+        <li><a href="SHELL_SELF_SERVICE_RECOVER_PLAN.md">Explorer self-service recover plan</a> (BSAFE Flashback / shell menu, live write AccessCheck, multi-user job queue; MSI: <code>bsafe_flashback.msi</code>)</li>
+        <li><a href="design/RESELLER_API_DESIGN.html">Reseller API design</a></li>
+      </ul>
+
+      <h2>Licensing server (PHP)</h2>
+      <ul>
+        <li><a href="licensing-php/API_AND_FEATURES.md">API and features</a></li>
+        <li><a href="licensing-php/PORTAL_DOCS_AND_PRODUCT_PARITY.md">Portal /docs vs shipped product docs</a></li>
+        <li><a href="licensing-php/ENV_VARS.md">Environment variables</a></li>
+        <li><a href="licensing-php/GO_LIVE_CHECKLIST.md">Go-live checklist</a></li>
+        <li><a href="licensing-php/STORAGE.html">Storage abstraction</a></li>
+        <li><a href="web/DOCUMENTATION_LICENSING_STRUCTURE.html">Portal structure</a></li>
+        <li><a href="web/DOCUMENTATION_PARITY.html">Implementation notes</a></li>
+      </ul>
+
+      <h2>Hardening and security</h2>
+      <ul>
+        <li><a href="web/HARDENING_BSAFE_EXE.html">Hardening bsafe.exe</a></li>
+        <li><a href="web/HARDENING_BSAFE_MANAGER.html">Hardening Manager</a></li>
+        <li><a href="web/HARDENING_LICENSING_SERVER.html">Hardening Licensing Server</a></li>
+        <li><a href="web/OWASP_ASVS_READINESS.html">OWASP ASVS readiness</a></li>
+        <li><a href="ops/PENTEST_REPORT.md">Security assessment and retest playbook</a> (markdown)</li>
+      </ul>
+
+      <h2>Legal</h2>
+      <ul>
+        <li><a href="../legal/LICENSE.txt">License</a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &copy; 2026 .</footer>
+</body>
+</html>

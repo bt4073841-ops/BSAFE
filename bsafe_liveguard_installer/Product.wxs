@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <!-- BSAFE LiveGuard: Explorer per-file crash-copy settings + Win11 sparse shell.
+       Requires BSAFE Agent service (liveguard_* IPC).
+       Silent: msiexec /i bsafe_liveguard.msi /qn -->
+  <Package
+      Name="BSAFE LiveGuard"
+      Language="1033"
+      Version="$(var.BSAFE_VERSION)"
+      Manufacturer="BSAFE"
+      UpgradeCode="D5E6F718-9A0B-4C1D-B2E3-F4A5B6C70819"
+      Scope="perMachine"
+      InstallerVersion="500">
+    <Property Id="MSIFASTINSTALL" Value="3" />
+    <Property Id="BSAFE_AGENT_INSTALLED">
+      <RegistrySearch Id="SearchBsafeAgentInstalledLg" Root="HKLM" Key="Software\bsafe" Name="Installed" Type="raw" Bitness="always64" />
+    </Property>
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of BSAFE LiveGuard is already installed."
+                  AllowSameVersionUpgrades="yes"
+                  Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="IcoLiveGuardArp" SourceFile="..\bsafe_ui\Assets\bsafe_gui.ico" />
+    <Property Id="ARPPRODUCTICON" Value="IcoLiveGuardArp" />
+    <Property Id="ARPURLINFOABOUT" Value="$(var.BSAFE_WEBSITE)" />
+
+    <Launch
+        Condition="Privileged"
+        Message="Administrator privileges are required. Run this installer as administrator." />
+    <Launch
+        Condition="Installed OR BSAFE_AGENT_INSTALLED"
+        Message="BSAFE Agent must be installed before BSAFE LiveGuard. Install bsafe_agent.msi first, then retry." />
+
+    <WixVariable Id="WixUILicenseRtf" Value="..\bsafe_installer\resources\license.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="..\bsafe_installer\resources\bannrbmp.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="..\bsafe_installer\resources\background.bmp" />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+
+    <UI>
+      <TextStyle Id="BsafeTitleFont" FaceName="Tahoma" Size="12" Bold="yes" Red="135" Green="206" Blue="250" />
+      <UIRef Id="BsafeFriendlyProgressText" />
+      <ProgressText Action="CA_KillLiveGuard" Message="Closing BSAFE LiveGuard" Template=" " />
+      <ProgressText Action="CA_RegisterLiveGuardSparseShell" Message="Registering Windows 11 Explorer menu" Template=" " />
+    </UI>
+
+    <Feature Id="LiveGuardFeature" Title="BSAFE LiveGuard" Level="1">
+      <ComponentRef Id="cmpLiveGuardExe" />
+      <ComponentGroupRef Id="cgLiveGuardPublished" />
+      <ComponentRef Id="cmpLiveGuardShellDll" />
+      <ComponentRef Id="cmpLiveGuardSparseManifest" />
+      <ComponentRef Id="cmpLiveGuardSparseLogo" />
+      <ComponentRef Id="cmpLiveGuardSparseMsix" />
+      <ComponentRef Id="cmpLiveGuardSparseCer" />
+      <ComponentRef Id="cmpLiveGuardInstallRegistry" />
+      <ComponentRef Id="cmpLiveGuardShellFile" />
+      <ComponentRef Id="cmpLiveGuardOpenWith" />
+      <ComponentRef Id="cmpLiveGuardScripts" />
+      <ComponentRef Id="cmpLiveGuardStartMenuShortcut" />
+      <ComponentRef Id="cmpBsafeFileTypeNamesLg" />
+    </Feature>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="BSAFE LiveGuard">
+        <Component Id="cmpLiveGuardExe" Guid="E2F3A4B5-C6D7-4890-9BCD-EF0123456701" Bitness="always64">
+          <File Id="filLiveGuardExe" Source="$(var.BSAFE_LIVEGUARD_DIR)bsafe_liveguard.exe" Name="bsafe_liveguard.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="cmpLiveGuardShellDll" Guid="E2F3A4B5-C6D7-4890-9BCD-EF0123456708" Bitness="always64">
+          <File Id="filLiveGuardShellDll" Source="$(var.BSAFE_SHELL_DLL)" Name="bsafe_shell.dll" KeyPath="yes" />
+        </Component>
+        <Directory Id="SparseDir" Name="sparse">
+          <Directory Id="SparseAssetsDir" Name="Assets" />
+        </Directory>
+        <Directory Id="ScriptsDir" Name="scripts" />
+        <Component Id="cmpLiveGuardInstallRegistry" Guid="E2F3A4B5-C6D7-4890-9BCD-EF0123456702" Bitness="always64">
+          <RegistryValue Root="HKLM" Key="Software\bsafe\LiveGuard" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\LiveGuard" Name="InstalledVersion" Type="string" Value="$(var.BSAFE_VERSION)" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\LiveGuard" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" />
+          <RegistryValue Root="HKLM" Key="Software\bsafe\LiveGuard\Installer" Name="ProductCode" Type="string" Value="[ProductCode]" />
+        </Component>
+        <Component Id="cmpBsafeFileTypeNamesLg" Guid="8C2E4A71-9B3D-4F18-A6C5-1D0E7F8A2B44" Bitness="always64">
+          <?include ..\bsafe_installer\BsafeFileTypeNames.wxi ?>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Component Id="cmpLiveGuardSparseManifest" Guid="E2F3A4B5-C6D7-4890-9BCD-EF0123456709" Bitness="always64" Directory="SparseDir">
+      <File Id="filLiveGuardSparseManifest" Source="sparse\AppxManifest.xml" Name="AppxManifest.xml" KeyPath="yes" />
+    </Component>
+    <Component Id="cmpLiveGuardSparseLogo" Guid="E2F3A4B5-C6D7-4890-9BCD-EF012345670C" Bitness="always64" Directory="SparseAssetsDir">
+      <File Id="filLiveGuardSparseLogo" Source="sparse\Assets\Logo.png" Name="Logo.png" KeyPath="yes" />
+    </Component>
+    <Component Id="cmpLiveGuardSparseMsix" Guid="E2F3A4B5-C6D7-4890-9BCD-EF012345670D" Bitness="always64" Directory="SparseDir">
+      <File Id="filLiveGuardSparseMsix" Source="sparse\BSAFE.LiveGuard.Shell.msix" Name="BSAFE.LiveGuard.Shell.msix" KeyPath="yes" />
+    </Component>
+    <Component Id="cmpLiveGuardSparseCer" Guid="E2F3A4B5-C6D7-4890-9BCD-EF012345670E" Bitness="always64" Directory="SparseDir">
+      <File Id="filLiveGuardSparseCer" Source="sparse\BSAFE.LiveGuard.Shell.cer" Name="BSAFE.LiveGuard.Shell.cer" KeyPath="yes" />
+    </Component>
+
+    <Component Id="cmpLiveGuardShellFile" Guid="E2F3A4B5-C6D7-4890-9BCD-EF0123456704" Bitness="always64" Directory="INSTALLFOLDER">
+      <RegistryValue Root="HKLM" Key="Software\Classes\*\shell\BsafeLiveGuard" Name="MUIVerb" Type="string" Value="BSAFE LiveGuard" KeyPath="yes" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\*\shell\BsafeLiveGuard" Name="Icon" Type="string" Value="[INSTALLFOLDER]bsafe_liveguard.exe,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\*\shell\BsafeLiveGuard" Name="Position" Type="string" Value="Top" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\*\shell\BsafeLiveGuard\command" Value="&quot;[INSTALLFOLDER]bsafe_liveguard.exe&quot; &quot;%1&quot;" Type="string" />
+    </Component>
+
+    <Component Id="cmpLiveGuardOpenWith" Guid="E2F3A4B5-C6D7-4890-9BCD-EF012345670A" Bitness="always64" Directory="INSTALLFOLDER">
+      <RegistryValue Root="HKLM" Key="Software\Classes\Applications\bsafe_liveguard.exe" Name="FriendlyAppName" Type="string" Value="BSAFE LiveGuard" KeyPath="yes" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Applications\bsafe_liveguard.exe\DefaultIcon" Type="string" Value="[INSTALLFOLDER]bsafe_liveguard.exe,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Applications\bsafe_liveguard.exe\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]bsafe_liveguard.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\*\OpenWithList\bsafe_liveguard.exe" Type="string" Value="" />
+    </Component>
+
+    <Component Id="cmpLiveGuardScripts" Guid="E2F3A4B5-C6D7-4890-9BCD-EF012345670B" Bitness="always64" Directory="ScriptsDir">
+      <File Id="filRegisterLiveGuardShellPs1" Source="scripts\RegisterLiveGuardSparseShell.ps1" KeyPath="yes" />
+      <File Id="filUnregisterLiveGuardShellPs1" Source="scripts\UnregisterLiveGuardSparseShell.ps1" />
+      <File Id="filLiveGuardSparseShellPsm1" Source="scripts\LiveGuardSparseShell.psm1" />
+    </Component>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="LiveGuardProgramMenuDir" Name="BSAFE">
+        <Component Id="cmpLiveGuardStartMenuShortcut" Guid="E2F3A4B5-C6D7-4890-9BCD-EF0123456706" Bitness="always64">
+          <Shortcut
+              Id="scLiveGuard"
+              Name="BSAFE LiveGuard"
+              Target="[INSTALLFOLDER]bsafe_liveguard.exe"
+              WorkingDirectory="INSTALLFOLDER"
+              Description="Configure short-lived local crash copies for open files" />
+          <RemoveFolder Id="LiveGuardProgramMenuDir" On="uninstall" />
+          <RegistryValue Root="HKCU" Key="Software\bsafe\LiveGuardInstaller" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <!-- Trailing "\." avoids \" eating the closing quote when INSTALLFOLDER ends with \ -->
+    <SetProperty Id="CA_RegisterLiveGuardSparseShell"
+        Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]scripts\RegisterLiveGuardSparseShell.ps1&quot; -InstallDir &quot;[INSTALLFOLDER].&quot;"
+        Before="CA_RegisterLiveGuardSparseShell"
+        Sequence="execute" />
+    <CustomAction Id="CA_RegisterLiveGuardSparseShell"
+        BinaryRef="Wix4UtilCA_X64"
+        DllEntry="WixQuietExec64"
+        Execute="deferred"
+        Impersonate="yes"
+        Return="check" />
+
+    <SetProperty Id="CA_UnregisterLiveGuardSparseShell"
+        Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]scripts\UnregisterLiveGuardSparseShell.ps1&quot;"
+        Before="CA_UnregisterLiveGuardSparseShell"
+        Sequence="execute" />
+    <CustomAction Id="CA_UnregisterLiveGuardSparseShell"
+        BinaryRef="Wix4UtilCA_X64"
+        DllEntry="WixQuietExec64"
+        Execute="deferred"
+        Impersonate="no"
+        Return="ignore" />
+
+    <SetProperty Id="TASKKILL" Value="[SystemFolder]taskkill.exe" Before="CA_KillLiveGuard" Sequence="execute" />
+    <CustomAction Id="CA_KillLiveGuard" Property="TASKKILL" ExeCommand="/F /IM bsafe_liveguard.exe" Return="ignore" />
+    <util:CloseApplication Id="CloseLiveGuard"
+        Target="bsafe_liveguard.exe"
+        Description="BSAFE LiveGuard must be closed before updating."
+        TerminateProcess="1"
+        RebootPrompt="no" />
+
+    <InstallUISequence>
+      <FindRelatedProducts After="AppSearch" />
+    </InstallUISequence>
+    <SetProperty Id="BSAFE_IE4UINIT" Value="[System64Folder]ie4uinit.exe" Before="CA_RefreshExplorerAssocsLg" Sequence="execute" />
+    <CustomAction Id="CA_RefreshExplorerAssocsLg" Property="BSAFE_IE4UINIT" ExeCommand="-show" Execute="immediate" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="CA_KillLiveGuard" Before="InstallValidate" />
+      <Custom Action="CA_UnregisterLiveGuardSparseShell" Before="RemoveFiles" Condition='REMOVE="ALL"' />
+      <Custom Action="CA_RegisterLiveGuardSparseShell" After="InstallFiles" Condition="NOT REMOVE" />
+      <Custom Action="CA_RefreshExplorerAssocsLg" After="InstallFinalize" Condition="NOT REMOVE" />
+    </InstallExecuteSequence>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="cgLiveGuardPublished" Directory="INSTALLFOLDER">
+      <Files Include="$(var.BSAFE_LIVEGUARD_DIR)**">
+        <Exclude Files="$(var.BSAFE_LIVEGUARD_DIR)bsafe_liveguard.exe" />
+      </Files>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

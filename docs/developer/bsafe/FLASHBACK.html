@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE Flashback architecture</title>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Developer documentation</span>
+    <nav class="doc-nav"><a href="../index.html">Developer docs</a> &nbsp; <a href="../../README.html">Docs home</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../../README.html">Docs home</a> / <a href="../index.html">Developer</a> / Flashback</div>
+      <h1>BSAFE Flashback</h1>
+      <p class="lead">Optional Explorer add-on: thin .NET 8 UI plus Agent self-service IPC. Lists previous <strong>file</strong> versions from agent destinations and restores via the service (same Core list/browse/get path as Agent UI). Folder recover not shipped. User guide: <a href="../../user/USER_FLASHBACK.html">USER_FLASHBACK.html</a>. Design: <a href="../SHELL_SELF_SERVICE_RECOVER_PLAN.md">SHELL_SELF_SERVICE_RECOVER_PLAN.md</a>.</p>
+
+      <h2>What shipped</h2>
+      <table>
+        <thead><tr><th>Piece</th><th>Path / artifact</th></tr></thead>
+        <tbody>
+          <tr><td>Picker UI</td><td><code>bsafe_flashback/</code> → <code>bsafe_flashback.exe</code> (self-contained .NET 8 WPF)</td></tr>
+          <tr><td>MSI</td><td><code>bsafe_flashback_installer/</code> → <code>bsafe_flashback.msi</code></td></tr>
+          <tr><td>Service</td><td><code>recover_authz</code>, <code>recover_path_map</code>, <code>recover_repo_select</code>, <code>recover_job_queue</code>, <code>recover_policy</code></td></tr>
+          <tr><td>IPC verbs</td><td><code>recover_self_probe</code>, <code>recover_self_list</code>, <code>recover_self_get</code>, <code>recover_self_job_status</code>, <code>recover_self_job_cancel</code></td></tr>
+        </tbody>
+      </table>
+      <p>Not shipped: <code>recover_self_browse</code>, folder extract, shell COM extension (static verbs already register).</p>
+
+      <h2>Runtime flow</h2>
+      <pre>Explorer (right-click file)
+  → bsafe_flashback.exe  "%1"
+       → pipe \\.\pipe\BSAFE.LocalControl
+            recover_self_probe → AccessCheck + path map
+            recover_self_list  → ListDestinations + ListSnapshots + browse leaf
+            recover_self_get   → job queue + RunBsafe get + impersonated CopyFile
+            recover_self_job_status → poll
+  → bsafe_service.exe (LocalSystem)
+</pre>
+
+      <h2>Trust</h2>
+      <ul>
+        <li>Exact verb allowlist for non-Admin Flashback skip (not a <code>recover_self_*</code> prefix).</li>
+        <li>Client image must be <code>bsafe_flashback.exe</code> under Program Files.</li>
+        <li>Live write AccessCheck remains the authZ gate. Admin verbs (<code>list_snapshots</code>, <code>run_cli</code>) stay Admin/SYSTEM.</li>
+      </ul>
+
+      <h2>Policy keys</h2>
+      <p>See <a href="../CONFIG_REFERENCE.md">CONFIG_REFERENCE.md</a>. Flashback MSI sets <code>HKLM\Software\bsafe\Flashback\Installed=1</code>.</p>
+
+      <h2>Related</h2>
+      <ul>
+        <li>User guide: <a href="../../user/USER_FLASHBACK.html">USER_FLASHBACK.html</a></li>
+        <li>IPC: <a href="../protocol/IPC_LOCAL_PROTOCOL.html">IPC_LOCAL_PROTOCOL.html</a></li>
+        <li>LiveGuard (different): <a href="../LIVEGUARD_PLAN.md">LIVEGUARD_PLAN.md</a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 .</footer>
+</body>
+</html>

@@ -1,0 +1,45 @@
+; storahci.inf - Microsoft Standard AHCI Controller
+; Bundled with BSAFE DHR for offline driver injection.
+; This INF covers the Microsoft inbox AHCI/SATA storage controller driver.
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = SCSIAdapter
+ClassGuid   = {4D36E97B-E325-11CE-BFC1-08002BE10318}
+Provider    = %MSFT%
+DriverVer   = 06/21/2006,10.0.0.0
+CatalogFile = storahci.cat
+
+[Manufacturer]
+%MSFT% = MSFT_Models,NTamd64,NTarm64
+
+[MSFT_Models.NTamd64]
+%storahci.DeviceDesc% = storahci_Inst, PCI\CC_010601
+%storahci.DeviceDesc% = storahci_Inst, PCI\VEN_8086&CC_010601
+%storahci.DeviceDesc% = storahci_Inst, PCI\VEN_1022&CC_010601
+%storahci.DeviceDesc% = storahci_Inst, PCI\VEN_1B4B&CC_010601
+%storahci.DeviceDesc% = storahci_Inst, PCI\VEN_1002&CC_010601
+%storahci.DeviceDesc% = storahci_Inst, PCI\VEN_10DE&CC_010601
+%storahci.DeviceDesc% = storahci_Inst, PCI\VEN_144D&CC_010601
+
+[MSFT_Models.NTarm64]
+%storahci.DeviceDesc% = storahci_Inst, PCI\CC_010601
+
+[storahci_Inst]
+CopyFiles = @storahci.sys
+
+[storahci_Inst.Services]
+AddService = storahci, 0x00000002, storahci_Service_Inst
+
+[storahci_Service_Inst]
+DisplayName    = %storahci.SVCDESC%
+ServiceType    = 1
+StartType      = 0
+ErrorControl   = 3
+ServiceBinary  = %12%\storahci.sys
+LoadOrderGroup = SCSI Miniport
+
+[Strings]
+MSFT = "Microsoft"
+storahci.DeviceDesc = "Standard SATA AHCI Controller"
+storahci.SVCDESC = "Microsoft Standard SATA AHCI Driver"

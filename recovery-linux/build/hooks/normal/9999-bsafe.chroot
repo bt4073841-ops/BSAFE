@@ -1,0 +1,650 @@
+#!/bin/sh
+set -e
+# Fail fast if config/includes.chroot merge (from includes.chroot_after_packages) did not land.
+if [ ! -x /usr/bin/bsafe-recovery ]; then
+  echo "9999-bsafe.chroot: ERROR: /usr/bin/bsafe-recovery missing (build script must rsync includes.chroot_after_packages to config/includes.chroot before lb build; check REPO_ROOT / CMake output)." >&2
+  exit 1
+fi
+if [ ! -f /opt/bsafe-recovery-web/server.py ]; then
+  echo "9999-bsafe.chroot: ERROR: /opt/bsafe-recovery-web/server.py missing." >&2
+  exit 1
+fi
+
+# live-boot /init copies networking config onto /root early; parent /etc/network must exist on the
+# live root (squashfs). Includes ship a stub; this block repairs partial chroots / incremental lb.
+if [ ! -d /etc/network ]; then
+  mkdir -p /etc/network
+fi
+if [ ! -f /etc/network/interfaces ] || [ ! -s /etc/network/interfaces ]; then
+  umask 022
+  cat <<'INTERFACES' >/etc/network/interfaces
+# BSAFE recovery live: stub for live-boot initramfs staging (see build/includes/etc/network/interfaces).
+auto lo
+iface lo inet loopback
+INTERFACES
+  chmod 0644 /etc/network/interfaces
+fi
+mkdir -p /etc/network/interfaces.d 2>/dev/null || true
+echo "9999-bsafe.chroot: ensured /etc/network (stub if needed)" >&2
+
+chmod 0755 /usr/local/sbin/bsafe-openbox-autostart 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-kiosk-shell 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-capture-float 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-boot-milestones.sh 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-wait-recovery-web.sh 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-nodm-xsession 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-lightdm-session 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-gui-teardown.sh 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-recovery-menu 2>/dev/null || true
+# bsafe-x-session-setup is invoked as lightdm session-setup-script. Lightdm
+# rejects any non-executable / world-writable script and silently falls back
+# to the default X startup, which would re-introduce the dark-blue flash.
+chmod 0755 /usr/local/sbin/bsafe-x-session-setup 2>/dev/null || true
+# Convenience name (operators often look for "bsafe"); main binary stays bsafe-recovery.
+if [ -x /usr/bin/bsafe-recovery ]; then
+  ln -sf bsafe-recovery /usr/bin/bsafe 2>/dev/null || true
+fi
+chmod 0755 /usr/local/sbin/bsafe-usb-automount 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-usb-automount-enable 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-usb-data-setup 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-deferred-storage 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-deferred-storage-start 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-wifi-ready 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-wifi-stack-start 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-wifi-driver-probe-once 2>/dev/null || true
+chmod 0755 /usr/sbin/resolvconf /usr/lib/resolvconf/libc /usr/local/share/bsafe/resolvconf-libc 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-touchpad-enable 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-apply-logind-powerkey 2>/dev/null || true
+chmod 0755 /usr/local/sbin/bsafe-wifi-status 2>/dev/null || true
+chmod 0755 /usr/bin/bsafe-diag 2>/dev/null || true
+chmod 0755 /usr/bin/bsafe-recovery 2>/dev/null || true
+chmod 0755 /opt/bsafe-recovery-web/server.py 2>/dev/null || true
+chmod 0644 /etc/skel/.profile 2>/dev/null || true
+chmod 0755 /etc/skel/.xsession 2>/dev/null || true
+chmod 0755 /etc/xdg/openbox/autostart 2>/dev/null || true
+# WebKitGTK / Epiphany launch dbus-proxy via bubblewrap. If unprivileged user namespaces are blocked
+# (nested QEMU, locked-down sysctl), bwrap errors "Creating new namespace failed: Permission denied".
+# Setuid root bwrap uses a supported fallback path when user namespaces are unavailable (see bubblewrap(1)).
+if [ -f /usr/bin/bwrap ]; then
+  if [ -u /usr/bin/bwrap ] 2>/dev/null; then
+    :
+  elif chmod 4755 /usr/bin/bwrap 2>/dev/null; then
+    echo "9999-bsafe.chroot: set setuid on /usr/bin/bwrap for Epiphany/WebKit" >&2
+  else
+    echo "9999-bsafe.chroot: WARNING: could not chmod 4755 /usr/bin/bwrap" >&2
+  fi
+fi
+# systemd warns if unit files are executable or world-writable (common when includes were on drvfs).
+for f in \
+  /etc/systemd/system/bsafe-recovery-web.service \
+  /etc/systemd/system/bsafe-boot-milestones.service \
+  /etc/systemd/system/bsafe-gui-teardown.service \
+  /etc/systemd/system/bsafe-graphical-vt.service \
+  /etc/systemd/system/bsafe-usb-automount@.service \
+  /etc/systemd/system/bsafe-usb-automount-ready.service \
+  /etc/systemd/system/bsafe-deferred-storage.service \
+  /etc/systemd/system/bsafe-wifi-stack.service \
+  /etc/systemd/system/bsafe-touchpad-enable.service \
+  /etc/systemd/system/bsafe-apply-logind-powerkey.service \
+  /etc/systemd/system/plymouth-quit.service \
+  /etc/systemd/system/plymouth-quit-wait.service \
+  /etc/NetworkManager/conf.d/99-bsafe-recovery.conf \
+  /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf \
+  /etc/systemd/system/lightdm.service.d/bsafe-powerkey.conf \
+  /etc/systemd/system/systemd-modules-load.service.d/bsafe-timeout.conf; do
+  [ -f "$f" ] && chmod 0644 "$f"
+done
+chmod 0755 /usr/local/sbin/bsafe-apply-logind-powerkey 2>/dev/null || true
+[ -f /etc/udev/rules.d/99-bsafe-usb-automount.rules ] && chmod 0644 /etc/udev/rules.d/99-bsafe-usb-automount.rules
+[ -f /etc/udev/rules.d/99-bsafe-input-hotplug.rules ] && chmod 0644 /etc/udev/rules.d/99-bsafe-input-hotplug.rules
+[ -f /etc/udev/udev.conf.d/99-bsafe-event-timeout.conf ] && chmod 0644 /etc/udev/udev.conf.d/99-bsafe-event-timeout.conf
+[ -f /etc/modprobe.d/bsafe-laptop-compat.conf ] && chmod 0644 /etc/modprobe.d/bsafe-laptop-compat.conf
+[ -f /etc/modprobe.d/bsafe-nvme-boot.conf ] && chmod 0644 /etc/modprobe.d/bsafe-nvme-boot.conf
+[ -f /etc/modprobe.d/bsafe-wifi-pci.conf ] && chmod 0644 /etc/modprobe.d/bsafe-wifi-pci.conf
+[ -f /etc/modprobe.d/bsafe-touchpad.conf ] && chmod 0644 /etc/modprobe.d/bsafe-touchpad.conf
+[ -f /etc/systemd/system/systemd-modules-load.service.d/bsafe-timeout.conf ] && \
+  chmod 0644 /etc/systemd/system/systemd-modules-load.service.d/bsafe-timeout.conf
+[ -f /etc/X11/xorg.conf.d/70-bsafe-touchpad.conf ] && chmod 0644 /etc/X11/xorg.conf.d/70-bsafe-touchpad.conf
+[ -f /etc/initramfs-tools/conf.d/zz-bsafe-fast-initramfs.conf ] && chmod 0644 /etc/initramfs-tools/conf.d/zz-bsafe-fast-initramfs.conf
+[ -f /etc/initramfs-tools/modules ] && chmod 0644 /etc/initramfs-tools/modules
+[ -f /etc/initramfs-tools/hooks/bsafe-live-rootfs ] && chmod 0755 /etc/initramfs-tools/hooks/bsafe-live-rootfs
+[ -f /etc/sysctl.d/99-bsafe-userns.conf ] && chmod 0644 /etc/sysctl.d/99-bsafe-userns.conf
+# systemd and POSIX sh reject carriage returns; strip CRLF if includes were edited on Windows.
+for f in \
+  /etc/systemd/system/bsafe-recovery-web.service \
+  /etc/systemd/system/bsafe-boot-milestones.service \
+  /etc/systemd/system/bsafe-gui-teardown.service \
+  /etc/systemd/system/bsafe-graphical-vt.service \
+  /etc/systemd/system/bsafe-usb-automount@.service \
+  /etc/systemd/system/bsafe-usb-automount-ready.service \
+  /etc/systemd/system/bsafe-deferred-storage.service \
+  /etc/systemd/system/bsafe-wifi-stack.service \
+  /etc/systemd/system/bsafe-touchpad-enable.service \
+  /etc/systemd/system/bsafe-apply-logind-powerkey.service \
+  /etc/systemd/system/plymouth-quit.service \
+  /etc/systemd/system/plymouth-quit-wait.service \
+  /etc/NetworkManager/conf.d/99-bsafe-recovery.conf \
+  /etc/systemd/system/lightdm.service.d/bsafe-after-web.conf \
+  /etc/systemd/system/lightdm.service.d/bsafe-powerkey.conf \
+  /usr/local/sbin/bsafe-apply-logind-powerkey \
+  /etc/systemd/logind.conf.d/bsafe.conf \
+  /etc/sysctl.d/99-bsafe-userns.conf \
+  /etc/sudoers.d/bsafe-live \
+  /etc/udev/rules.d/99-bsafe-usb-automount.rules \
+  /etc/udev/rules.d/99-bsafe-input-hotplug.rules \
+  /etc/udev/udev.conf.d/99-bsafe-event-timeout.conf \
+  /usr/local/sbin/bsafe-deferred-storage-start \
+  /etc/modprobe.d/bsafe-laptop-compat.conf \
+  /etc/modprobe.d/bsafe-nvme-boot.conf \
+  /etc/modprobe.d/bsafe-wifi-pci.conf \
+  /etc/modprobe.d/bsafe-touchpad.conf \
+  /etc/systemd/system/systemd-modules-load.service.d/bsafe-timeout.conf \
+  /etc/X11/xorg.conf.d/70-bsafe-touchpad.conf \
+  /etc/initramfs-tools/conf.d/zz-bsafe-fast-initramfs.conf \
+  /etc/initramfs-tools/modules \
+  /etc/initramfs-tools/hooks/bsafe-live-rootfs \
+  /usr/local/sbin/bsafe-deferred-storage \
+  /usr/local/sbin/bsafe-wifi-ready \
+  /usr/local/sbin/bsafe-wifi-stack-start \
+  /usr/local/sbin/bsafe-wifi-driver-probe-once \
+  /usr/local/sbin/bsafe-touchpad-enable \
+  /usr/local/sbin/bsafe-usb-automount \
+  /usr/local/sbin/bsafe-usb-automount-enable \
+  /usr/local/sbin/bsafe-usb-data-setup \
+  /usr/local/sbin/bsafe-wait-recovery-web.sh \
+  /usr/local/sbin/bsafe-boot-milestones.sh \
+  /usr/local/sbin/bsafe-openbox-autostart \
+  /usr/local/sbin/bsafe-kiosk-shell \
+  /usr/local/sbin/bsafe-capture-float \
+  /usr/local/sbin/bsafe-nodm-xsession \
+  /usr/local/sbin/bsafe-lightdm-session \
+  /usr/local/sbin/bsafe-x-session-setup \
+  /usr/bin/bsafe-diag \
+  /usr/sbin/resolvconf \
+  /usr/lib/resolvconf/libc \
+  /usr/local/share/bsafe/resolvconf-libc; do
+  [ -f "$f" ] && sed -i 's/\r$//' "$f" 2>/dev/null || true
+done
+[ -f /etc/lightdm/lightdm.conf.d/70-bsafe-autologin.conf ] && chmod 0644 /etc/lightdm/lightdm.conf.d/70-bsafe-autologin.conf
+[ -f /etc/lightdm/lightdm-gtk-greeter.conf.d/99-bsafe-splash.conf ] && chmod 0644 /etc/lightdm/lightdm-gtk-greeter.conf.d/99-bsafe-splash.conf
+[ -f /etc/sudoers.d/bsafe-live ] && chmod 0440 /etc/sudoers.d/bsafe-live
+[ -f /etc/NetworkManager/conf.d/99-bsafe-recovery.conf ] && sed -i 's/\r$//' /etc/NetworkManager/conf.d/99-bsafe-recovery.conf 2>/dev/null || true
+[ -f /etc/NetworkManager/conf.d/99-bsafe-recovery.conf ] && chmod 0644 /etc/NetworkManager/conf.d/99-bsafe-recovery.conf 2>/dev/null || true
+[ -f /etc/bsafe-recovery-capture.conf ] && chmod 0644 /etc/bsafe-recovery-capture.conf
+# Match BSAFE Openbox chrome (usr/share/themes/Bsafe). The shipped rc.xml under
+# config/includes already declares <name>Bsafe</name>, fullscreen kiosk rules,
+# and kiosk-escape keybindings. The block here only does post-build hardening that has
+# to happen inside the chroot (e.g. neutralising root-menu mousebinds) and validates
+# the result with xmllint.
+if [ -f /etc/xdg/openbox/rc.xml ] && [ -d /usr/share/themes/Bsafe/openbox-3 ]; then
+  # Belt-and-braces: if a forked rc.xml ever falls back to Clearlooks, force Bsafe.
+  sed -i 's/<name>Clearlooks<\/name>/<name>Bsafe<\/name>/' /etc/xdg/openbox/rc.xml
+  # Kiosk lock-down: one desktop only (no workspace switching).
+  sed -i -E 's|(<desktops>[[:space:]]*<number>)[0-9]+(</number>)|\11\2|' /etc/xdg/openbox/rc.xml 2>/dev/null || true
+  # Disable root-menu on right click. Do NOT delete from <context name="Root">: that corrupts XML
+  # ("Extra content at the end of the document") and breaks Openbox. Replace only the mousebind block.
+  if command -v perl >/dev/null 2>&1; then
+    # Kiosk: no desktop context menu on right or middle click (recovery UI is the only surface).
+    perl -0777 -i -pe 's@<mousebind\s+button="Right"\s+action="Press">\s*<action\s+name="ShowMenu">\s*<menu>root-menu</menu>\s*</action>\s*</mousebind>@<mousebind button="Right" action="Press"><action name="Execute"><execute>/bin/true</execute></action></mousebind>@gs' /etc/xdg/openbox/rc.xml 2>/dev/null || true
+    perl -0777 -i -pe 's@<mousebind\s+button="Middle"\s+action="Press">\s*<action\s+name="ShowMenu">\s*<menu>root-menu</menu>\s*</action>\s*</mousebind>@<mousebind button="Middle" action="Press"><action name="Execute"><execute>/bin/true</execute></action></mousebind>@gs' /etc/xdg/openbox/rc.xml 2>/dev/null || true
+    # Some themes bind Middle on the root window to cycle windows or drag-resize; neutralize common Root-only Middle presses.
+    perl -0777 -i -pe 's@<mousebind\s+button="Middle"\s+action="Press">\s*<action\s+name="Lower">\s*<below>another</below>\s*</action>\s*</mousebind>@<mousebind button="Middle" action="Press"><action name="Execute"><execute>/bin/true</execute></action></mousebind>@gs' /etc/xdg/openbox/rc.xml 2>/dev/null || true
+  fi
+  # Kill any stale "<application class=\"*\">...fullscreen yes...</application>" wildcard
+  # block from older builds: it overrode the per-class WinPE geometry and forced every
+  # browser back to undecorated fullscreen.
+  if command -v perl >/dev/null 2>&1; then
+    perl -0777 -i -pe 's@\s*<application\s+class="\*">.*?</application>\s*@@gs' /etc/xdg/openbox/rc.xml 2>/dev/null || true
+  fi
+  if command -v xmllint >/dev/null 2>&1; then
+    xmllint --noout /etc/xdg/openbox/rc.xml 2>/dev/null || echo "9999-bsafe.chroot: WARNING: rc.xml failed xmllint (check Openbox edits)." >&2
+  fi
+fi
+# Epiphany system defaults: do not prompt to set default browser on first launch.
+if [ -f /etc/dconf/db/local.d/50-bsafe-epiphany ] && command -v dconf >/dev/null 2>&1; then
+  dconf update 2>/dev/null || true
+fi
+# Full-viewport splash.png for LightDM greeter, Openbox feh root window, and Plymouth (kernel uses quiet splash).
+# rsvg-convert must run with cwd = SVG dir so xlink:href PNGs resolve.
+if command -v rsvg-convert >/dev/null 2>&1 && [ -f /usr/share/bsafe-recovery/splash.svg ]; then
+  if ( cd /usr/share/bsafe-recovery && rsvg-convert -w 1920 -h 1080 -o splash.png splash.svg ); then
+    chmod 0644 /usr/share/bsafe-recovery/splash.png 2>/dev/null || true
+  else
+    echo "9999-bsafe.chroot: WARNING: rsvg-convert splash.svg failed (check bsafe-banner-dark.png beside splash.svg)." >&2
+  fi
+fi
+if [ ! -f /usr/share/bsafe-recovery/splash.png ] && [ -f /usr/share/bsafe-recovery/banner-main.png ]; then
+  cp -f /usr/share/bsafe-recovery/banner-main.png /usr/share/bsafe-recovery/splash.png 2>/dev/null || true
+  chmod 0644 /usr/share/bsafe-recovery/splash.png 2>/dev/null || true
+fi
+# Plymouth spinner: small RGBA PNG rotated frame-by-frame in bsafe.script.
+if command -v rsvg-convert >/dev/null 2>&1 && [ -f /usr/share/bsafe-recovery/spinner.svg ]; then
+  if ( cd /usr/share/bsafe-recovery && rsvg-convert -w 96 -h 96 -o spinner.png spinner.svg ); then
+    chmod 0644 /usr/share/bsafe-recovery/spinner.png 2>/dev/null || true
+  else
+    echo "9999-bsafe.chroot: WARNING: rsvg-convert spinner.svg failed (Plymouth will skip spinner)" >&2
+  fi
+fi
+# Plymouth bsafe theme: same PNG as X so early boot and graphical handoff look like one surface.
+# Ubuntu still selects ubuntu-core via update-alternatives unless we override (plymouth-set-default-theme alone is not enough).
+THEME_DIR=/usr/share/plymouth/themes/bsafe
+BSPLY=/usr/share/plymouth/themes/bsafe/bsafe.plymouth
+if [ -d "$THEME_DIR" ] && [ -f "$THEME_DIR/bsafe.plymouth" ] && [ -f "$THEME_DIR/bsafe.script" ]; then
+  if [ -f /usr/share/bsafe-recovery/splash.png ]; then
+    cp -f /usr/share/bsafe-recovery/splash.png "$THEME_DIR/splash.png" 2>/dev/null || true
+    chmod 0644 "$THEME_DIR/splash.png" 2>/dev/null || true
+  elif command -v rsvg-convert >/dev/null 2>&1; then
+    umask 022
+    printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080"><rect width="100%" height="100%" fill="#1f5c8f"/></svg>' \
+      >"$THEME_DIR/splash-fallback.svg"
+    if rsvg-convert -w 1920 -h 1080 -o "$THEME_DIR/splash.png" "$THEME_DIR/splash-fallback.svg" 2>/dev/null; then
+      chmod 0644 "$THEME_DIR/splash.png" 2>/dev/null || true
+    fi
+    rm -f "$THEME_DIR/splash-fallback.svg" 2>/dev/null || true
+  fi
+  if [ ! -f "$THEME_DIR/splash.png" ]; then
+    echo "9999-bsafe.chroot: WARNING: no splash.png in $THEME_DIR (Plymouth script may fail to load image)" >&2
+  fi
+  # Spinner is loaded by bsafe.script via Image("spinner.png"); a missing file aborts the whole script.
+  # Always provide one: use the rendered spinner, else write a 1x1 transparent fallback.
+  if [ -f /usr/share/bsafe-recovery/spinner.png ]; then
+    cp -f /usr/share/bsafe-recovery/spinner.png "$THEME_DIR/spinner.png" 2>/dev/null || true
+    chmod 0644 "$THEME_DIR/spinner.png" 2>/dev/null || true
+  fi
+  if [ ! -f "$THEME_DIR/spinner.png" ] && command -v rsvg-convert >/dev/null 2>&1; then
+    umask 022
+    printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"></svg>' \
+      >"$THEME_DIR/spinner-fallback.svg"
+    if rsvg-convert -w 96 -h 96 -o "$THEME_DIR/spinner.png" "$THEME_DIR/spinner-fallback.svg" 2>/dev/null; then
+      chmod 0644 "$THEME_DIR/spinner.png" 2>/dev/null || true
+    fi
+    rm -f "$THEME_DIR/spinner-fallback.svg" 2>/dev/null || true
+  fi
+  if [ ! -f "$THEME_DIR/spinner.png" ]; then
+    echo "9999-bsafe.chroot: WARNING: no spinner.png in $THEME_DIR (Plymouth bsafe.script will not load)" >&2
+  fi
+  mkdir -p /etc/plymouth
+  umask 022
+  cat <<'PLYMOUTHDCF' >/etc/plymouth/plymouthd.conf
+[Daemon]
+Theme=bsafe
+PLYMOUTHDCF
+  chmod 0644 /etc/plymouth/plymouthd.conf 2>/dev/null || true
+  # Register bsafe and win over ubuntu-core (typically priority 150-200 on Ubuntu live).
+  if [ -f "$BSPLY" ] && command -v update-alternatives >/dev/null 2>&1; then
+    update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth "$BSPLY" 950 2>/dev/null || true
+    if update-alternatives --set default.plymouth "$BSPLY" 2>/dev/null; then
+      echo "9999-bsafe.chroot: update-alternatives default.plymouth -> bsafe" >&2
+    else
+      echo "9999-bsafe.chroot: WARNING: update-alternatives --set default.plymouth bsafe failed" >&2
+    fi
+  fi
+  if command -v apt-get >/dev/null 2>&1; then
+    # Drop Ubuntu vendor Plymouth themes so alternatives and initramfs do not keep ubuntu-core.
+    for p in plymouth-theme-ubuntu-core plymouth-theme-ubuntu-text plymouth-theme-ubuntu-logo; do
+      if dpkg-query -W -f '${Status}\n' "$p" 2>/dev/null | grep -q 'install ok installed'; then
+        env DEBIAN_FRONTEND=noninteractive apt-get purge -y "$p" 2>/dev/null || true
+      fi
+    done
+    env DEBIAN_FRONTEND=noninteractive apt-get autoremove -y 2>/dev/null || true
+  fi
+  # Re-assert after purges in case a postrm touched alternatives.
+  if [ -f "$BSPLY" ] && command -v update-alternatives >/dev/null 2>&1; then
+    update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth "$BSPLY" 950 2>/dev/null || true
+    update-alternatives --set default.plymouth "$BSPLY" 2>/dev/null || true
+  fi
+  if command -v plymouth-set-default-theme >/dev/null 2>&1; then
+    if plymouth-set-default-theme bsafe -R; then
+      echo "9999-bsafe.chroot: plymouth-set-default-theme bsafe -R ok" >&2
+    else
+      echo "9999-bsafe.chroot: WARNING: plymouth-set-default-theme bsafe -R failed (initrd may still be ok if alternatives ran)" >&2
+    fi
+  else
+    echo "9999-bsafe.chroot: WARNING: plymouth-set-default-theme missing" >&2
+  fi
+  # plymouth-set-default-theme may rewrite plymouthd.conf; keep Theme=bsafe as the last word.
+  if [ -f "$BSPLY" ]; then
+    cat <<'PLYMOUTHDCF' >/etc/plymouth/plymouthd.conf
+[Daemon]
+Theme=bsafe
+PLYMOUTHDCF
+    chmod 0644 /etc/plymouth/plymouthd.conf 2>/dev/null || true
+    if command -v update-alternatives >/dev/null 2>&1; then
+      update-alternatives --set default.plymouth "$BSPLY" 2>/dev/null || true
+    fi
+  fi
+  # Stub plymouth-quit units: satisfy LightDM/graphical.target ordering without killing Plymouth.
+  # (/dev/null masks left graphical.target waiting forever on the BSAFE spinner.)
+  for u in plymouth-quit plymouth-quit-wait; do
+    if [ -f "/etc/systemd/system/${u}.service" ]; then
+      chmod 0644 "/etc/systemd/system/${u}.service"
+      sed -i 's/\r$//' "/etc/systemd/system/${u}.service" 2>/dev/null || true
+    else
+      echo "9999-bsafe.chroot: WARNING: missing stub /etc/systemd/system/${u}.service" >&2
+    fi
+  done
+else
+  echo "9999-bsafe.chroot: NOTE: $THEME_DIR incomplete; Plymouth theme not configured" >&2
+fi
+if [ -f /etc/systemd/system/bsafe-boot-milestones.service ]; then
+  systemctl enable bsafe-boot-milestones.service 2>/dev/null || {
+    mkdir -p /etc/systemd/system/multi-user.target.wants
+    ln -sf /etc/systemd/system/bsafe-boot-milestones.service \
+      /etc/systemd/system/multi-user.target.wants/bsafe-boot-milestones.service
+  }
+fi
+if command -v update-initramfs >/dev/null 2>&1; then
+  if ! update-initramfs -u -k all; then
+    echo "9999-bsafe.chroot: WARNING: update-initramfs -u -k all failed" >&2
+  fi
+fi
+# Power off / reboot for the web UI is granted via polkit (99-bsafe-recovery.rules), not sudoers.
+chmod 0644 /etc/polkit-1/rules.d/99-bsafe-recovery.rules 2>/dev/null || true
+if [ -d /home/user ]; then
+  if [ -f /etc/skel/.profile ]; then
+    install -m0644 -o user -g user /etc/skel/.profile /home/user/.profile 2>/dev/null || true
+  fi
+  install -m0755 -o user -g user /etc/skel/.xsession /home/user/.xsession 2>/dev/null || true
+  # Do not ship ~/.config/openbox/autostart: some distros run both it and /etc/xdg/openbox/autostart,
+  # and our old skel script sourced the system file twice (two browsers). Kiosk lives in /etc only.
+  rm -f /home/user/.config/openbox/autostart 2>/dev/null || true
+  if [ -f /etc/skel/.config/openbox/environment ]; then
+    install -d -m0755 -o user -g user /home/user/.config/openbox
+    install -m0644 -o user -g user /etc/skel/.config/openbox/environment /home/user/.config/openbox/environment
+  fi
+  if [ -f /etc/skel/.config/gtk-3.0/settings.ini ]; then
+    install -d -m0755 -o user -g user /home/user/.config/gtk-3.0
+    install -m0644 -o user -g user /etc/skel/.config/gtk-3.0/settings.ini /home/user/.config/gtk-3.0/settings.ini
+  fi
+  if [ -f /etc/skel/.config/gtk-3.0/gtk.css ]; then
+    install -d -m0755 -o user -g user /home/user/.config/gtk-3.0
+    install -m0644 -o user -g user /etc/skel/.config/gtk-3.0/gtk.css /home/user/.config/gtk-3.0/gtk.css
+  fi
+  if [ -f /etc/skel/.config/gtk-3.0/bookmarks ]; then
+    install -d -m0755 -o user -g user /home/user/.config/gtk-3.0
+    install -m0644 -o user -g user /etc/skel/.config/gtk-3.0/bookmarks /home/user/.config/gtk-3.0/bookmarks
+  fi
+  if [ -f /etc/skel/.config/gtk-4.0/gtk.css ]; then
+    install -d -m0755 -o user -g user /home/user/.config/gtk-4.0
+    install -m0644 -o user -g user /etc/skel/.config/gtk-4.0/gtk.css /home/user/.config/gtk-4.0/gtk.css
+  fi
+fi
+# Obvious on-disk marker (operators often run: find / | grep -i bsafe). Wrong USB = no hits.
+printf '%s\n' "BSAFE recovery Linux live image. Expect: /usr/bin/bsafe-recovery and /opt/bsafe-recovery-web/" > /etc/bsafe-recovery-live
+# Operator checklist: everything that should exist on a real BSAFE ISO (use: cat /etc/bsafe-recovery-manifest.txt).
+{
+  echo "# BSAFE paths embedded in this live image (not from apt packages except dependencies)"
+  echo "/usr/bin/bsafe-recovery"
+  echo "/usr/bin/bsafe"
+  echo "/usr/local/sbin/bsafe-recovery-menu"
+  echo "/usr/local/sbin/bsafe-openbox-autostart"
+  echo "/usr/local/sbin/bsafe-boot-milestones.sh"
+  echo "/usr/local/sbin/bsafe-wait-recovery-web.sh"
+  echo "/etc/systemd/system/bsafe-boot-milestones.service"
+  echo "/usr/local/sbin/bsafe-nodm-xsession"
+  echo "/usr/local/sbin/bsafe-lightdm-session"
+  echo "/usr/local/sbin/bsafe-x-session-setup"
+  echo "/usr/share/xsessions/bsafe-recovery.desktop"
+  echo "/usr/local/sbin/bsafe-gui-teardown.sh"
+  echo "/etc/systemd/system/bsafe-gui-teardown.service"
+  echo "/etc/systemd/logind.conf.d/bsafe.conf"
+  echo "/etc/sysctl.d/99-bsafe-userns.conf"
+  echo "/etc/udev/rules.d/99-bsafe-usb-automount.rules"
+  echo "/etc/udev/rules.d/99-bsafe-input-hotplug.rules"
+  echo "/usr/local/sbin/bsafe-deferred-storage-start"
+  echo "/etc/udev/udev.conf.d/99-bsafe-event-timeout.conf"
+  echo "/etc/modprobe.d/bsafe-laptop-compat.conf"
+  echo "/etc/modprobe.d/bsafe-nvme-boot.conf"
+  echo "/etc/modprobe.d/bsafe-wifi-pci.conf"
+  echo "/etc/initramfs-tools/conf.d/zz-bsafe-fast-initramfs.conf"
+  echo "/etc/initramfs-tools/modules"
+  echo "/etc/initramfs-tools/hooks/bsafe-live-rootfs"
+  echo "/etc/systemd/system/bsafe-usb-automount@.service"
+  echo "/etc/systemd/system/bsafe-usb-automount-ready.service"
+  echo "/etc/systemd/system/bsafe-deferred-storage.service"
+  echo "/usr/local/sbin/bsafe-deferred-storage"
+  echo "/usr/local/sbin/bsafe-wifi-ready"
+  echo "/etc/systemd/system/bsafe-wifi-stack.service"
+  echo "/usr/local/sbin/bsafe-wifi-stack-start"
+  echo "/usr/local/sbin/bsafe-wifi-driver-probe-once"
+  echo "/etc/NetworkManager/conf.d/99-bsafe-recovery.conf"
+  echo "/etc/systemd/system/systemd-modules-load.service.d/bsafe-timeout.conf"
+  echo "/etc/systemd/system/bsafe-apply-logind-powerkey.service"
+  echo "/usr/local/sbin/bsafe-apply-logind-powerkey"
+  echo "/etc/systemd/system/lightdm.service.d/bsafe-powerkey.conf"
+  echo "/etc/systemd/system/bsafe-touchpad-enable.service"
+  echo "/usr/local/sbin/bsafe-touchpad-enable"
+  echo "/etc/systemd/system/plymouth-quit.service"
+  echo "/etc/systemd/system/plymouth-quit-wait.service"
+  echo "/usr/local/sbin/bsafe-usb-automount"
+  echo "/usr/local/sbin/bsafe-usb-automount-enable"
+  echo "/usr/local/sbin/bsafe-usb-data-setup"
+  echo "/usr/share/bsafe-recovery/BSAFE-DATA-README.txt"
+  echo "/usr/local/sbin/bsafe-wifi-status"
+  echo "/usr/bin/bsafe-diag"
+  echo "/opt/bsafe-recovery-web/server.py"
+  echo "/etc/bsafe-recovery-live"
+  echo "/etc/bsafe-recovery-capture.conf"
+  echo "/usr/local/sbin/bsafe-capture-float"
+  echo "/etc/bsafe-recovery-manifest.txt"
+  echo "/etc/systemd/system/bsafe-recovery-web.service"
+  echo "/etc/systemd/system/bsafe-graphical-vt.service"
+  echo "/etc/systemd/system/lightdm.service.d/bsafe-after-web.conf"
+  echo "/etc/lightdm/lightdm.conf.d/70-bsafe-autologin.conf"
+  echo "/etc/lightdm/lightdm-gtk-greeter.conf.d/99-bsafe-splash.conf"
+  echo "/var/lib/AccountsService/users/user"
+  echo "/etc/polkit-1/rules.d/99-bsafe-recovery.rules"
+  echo "/etc/sudoers.d/bsafe-live"
+  echo "/etc/xdg/openbox/autostart"
+  echo "/etc/xdg/openbox/rc.xml"
+  echo "/etc/skel/.profile"
+  echo "/etc/skel/.config/openbox/environment"
+  echo "/etc/skel/.config/gtk-3.0/settings.ini"
+  echo "/etc/skel/.config/gtk-3.0/gtk.css"
+  echo "/etc/skel/.config/gtk-3.0/bookmarks"
+  echo "/etc/skel/.config/gtk-4.0/gtk.css"
+  echo "/usr/share/bsafe-recovery/picom.conf"
+  echo "/usr/share/themes/Bsafe/openbox-3/themerc"
+  echo "/etc/dconf/db/local.d/50-bsafe-epiphany"
+  echo "/usr/share/bsafe-recovery/splash.svg"
+  echo "/usr/share/bsafe-recovery/splash.png"
+  echo "/usr/share/bsafe-recovery/spinner.svg"
+  echo "/usr/share/bsafe-recovery/spinner.png"
+  echo "/usr/share/bsafe-recovery/bsafe-shield.png"
+  echo "/usr/share/bsafe-recovery/bsafe-banner-dark.png"
+  echo "/usr/share/plymouth/themes/bsafe/bsafe.plymouth"
+  echo "/usr/share/plymouth/themes/bsafe/bsafe.script"
+  echo "/usr/share/plymouth/themes/bsafe/splash.png"
+  echo "/usr/share/plymouth/themes/bsafe/spinner.png"
+  find /opt/bsafe-recovery-web -type f 2>/dev/null | LC_ALL=C sort
+} > /etc/bsafe-recovery-manifest.txt
+chmod 0644 /etc/bsafe-recovery-manifest.txt
+if [ -f /etc/issue ] && grep -qF 'BSAFE recovery live' /etc/issue 2>/dev/null; then
+  :
+else
+  printf '\n%s\n%s\n' 'BSAFE recovery live. user=user  password=bsafe  Web=http://127.0.0.1:8765/  Alt+F7=GUI  cat /etc/bsafe-recovery-live' '  One-line logs: bsafe-diag  then: less /tmp/bsafe-diag.txt  sudo: NOPASSWD' >> /etc/issue
+fi
+# input + plugdev: helps session tools and matches desktop live images; X often runs as root but clients/portal stack may need these.
+# Console / greeter login: fixed password for VT / greeter (sudo remains NOPASSWD via /etc/sudoers.d/bsafe-live).
+if id user >/dev/null 2>&1; then
+  printf '%s\n' 'user:bsafe' | chpasswd 2>/dev/null || true
+fi
+usermod -aG adm,systemd-journal,video,audio,input,plugdev,netdev user 2>/dev/null || true
+# Graphical session: LightDM autologin (replaces nodm; nodm's sh -l -c path often yields a blank X root on Ubuntu live).
+if command -v apt-get >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get remove -y nodm 2>/dev/null || true
+fi
+# Ubuntu: transitional chromium / chromium-browser packages install snap stubs; this live image does not
+# ship snapd, so those binaries exit immediately and the recovery UI never appears. Purge them so
+# bsafe-openbox-autostart falls through to epiphany-browser (already in the package list).
+if command -v apt-get >/dev/null 2>&1 && [ -f /etc/os-release ] && grep -q '^ID=ubuntu$' /etc/os-release; then
+  if dpkg-query -W -f='${Status}' chromium-browser 2>/dev/null | grep -q 'ok installed'; then
+    echo "9999-bsafe.chroot: Ubuntu detected; purging snap stub chromium-browser (use epiphany-browser)." >&2
+    DEBIAN_FRONTEND=noninteractive apt-get purge -y chromium-browser 2>/dev/null || true
+  fi
+  if dpkg-query -W -f='${Status}' chromium 2>/dev/null | grep -q 'ok installed'; then
+    _chsnap=
+    for _cf in /usr/bin/chromium /usr/bin/chromium-browser; do
+      if [ -f "$_cf" ] && grep -qiE '/snap/bin/chromium|snap install chromium|the chromium snap|chromium snap' "$_cf" 2>/dev/null; then
+        _chsnap=1
+        break
+      fi
+    done
+    if [ -n "$_chsnap" ]; then
+      echo "9999-bsafe.chroot: Ubuntu chromium package looks like a snap stub; purging chromium." >&2
+      DEBIAN_FRONTEND=noninteractive apt-get purge -y chromium 2>/dev/null || true
+    fi
+  fi
+  DEBIAN_FRONTEND=noninteractive apt-get autoremove -y 2>/dev/null || true
+fi
+systemctl disable nodm.service 2>/dev/null || true
+printf '%s\n' '/usr/sbin/lightdm' > /etc/X11/default-display-manager 2>/dev/null || true
+
+# LightDM often prefers AccountsService's per-user XSession over lightdm.conf autologin-session.
+# Without this, autologin may stay on stock "openbox" (Ubuntu Xsession chain) and miss bsafe-nodm-xsession.
+mkdir -p /var/lib/AccountsService/users
+printf '%s\n' '[User]' 'SystemAccount=false' 'XSession=bsafe-recovery' > /var/lib/AccountsService/users/user
+chmod 0644 /var/lib/AccountsService/users/user
+
+# Suspend targets masked so a mis-routed power key cannot sleep instead of poweroff.
+systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target 2>/dev/null || true
+
+# RTL8852CE and other laptop Wi-Fi chips often live in linux-modules-extra-<kernel version>.
+if command -v apt-get >/dev/null 2>&1; then
+  kver=$(ls -1 /lib/modules 2>/dev/null | LC_ALL=C sort -V | tail -1)
+  if [ -n "$kver" ]; then
+    extra_pkg="linux-modules-extra-${kver}"
+    if apt-cache show "$extra_pkg" >/dev/null 2>&1; then
+      echo "9999-bsafe.chroot: installing $extra_pkg (Wi-Fi drivers e.g. rtw89_8852ce)" >&2
+      if DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$extra_pkg"; then
+        _wifi_mod_ok=0
+        if modinfo -k "$kver" rtw89_8852ce >/dev/null 2>&1; then
+          _wifi_mod_ok=1
+        elif find "/lib/modules/$kver" -name 'rtw89_8852ce.ko*' 2>/dev/null | grep -q .; then
+          _wifi_mod_ok=1
+        fi
+        if [ "$_wifi_mod_ok" = 1 ]; then
+          echo "9999-bsafe.chroot: verified rtw89_8852ce present for kernel $kver" >&2
+        else
+          echo "9999-bsafe.chroot: ERROR: rtw89_8852ce not found after $extra_pkg (RTL8852CE Wi-Fi will fail; rebuild after apt update)" >&2
+          exit 1
+        fi
+      else
+        echo "9999-bsafe.chroot: ERROR: $extra_pkg install failed (Wi-Fi drivers missing from ISO)" >&2
+        exit 1
+      fi
+    else
+      echo "9999-bsafe.chroot: NOTE: $extra_pkg not in archive" >&2
+    fi
+  fi
+  # NetworkManager manages DNS via rc-manager=file; keep systemd-resolved off the live image.
+  if dpkg-query -W -f='${Status}' systemd-resolved 2>/dev/null | grep -q 'install ok installed'; then
+    echo "9999-bsafe.chroot: removing systemd-resolved (NetworkManager owns DNS)" >&2
+    DEBIAN_FRONTEND=noninteractive apt-get remove -y systemd-resolved 2>/dev/null || true
+  fi
+  # iwd fights NetworkManager on wlan; purge if a dependency pulled it in.
+  if dpkg-query -W -f='${Status}' iwd 2>/dev/null | grep -q 'install ok installed'; then
+    echo "9999-bsafe.chroot: purging iwd (NetworkManager is the Wi-Fi stack)" >&2
+    DEBIAN_FRONTEND=noninteractive apt-get purge -y iwd 2>/dev/null || true
+  fi
+fi
+
+# systemd-modules-load runs before sysinit; heavy modules (i2c_hid, nvme, Wi-Fi) block HP boot for minutes.
+rm -f /etc/modules-load.d/bsafe-touchpad.conf /etc/modules-load.d/bsafe-wifi.conf 2>/dev/null || true
+for _mld in /etc/modules-load.d /usr/lib/modules-load.d; do
+  [ -d "$_mld" ] || continue
+  for _mlf in "$_mld"/*.conf; do
+    [ -f "$_mlf" ] || continue
+    if grep -qE '^[[:space:]]*(i2c_hid|i2c_hid_acpi|nvme|nvme_core|vmd|hid_multitouch|rtw89|iwlwifi|mt7921|cfg80211|mac80211)[[:space:]]*$' "$_mlf" 2>/dev/null; then
+      echo "9999-bsafe.chroot: removing modules-load $(basename "$_mlf") (load via bsafe-* scripts instead)" >&2
+      rm -f "$_mlf"
+    fi
+  done
+done
+
+# NetworkManager owns Wi-Fi; mask units that block multi-user.target or fight NM on wlan*.
+systemctl disable networking.service 2>/dev/null || true
+systemctl mask connman.service 2>/dev/null || true
+systemctl disable connman.service 2>/dev/null || true
+if command -v apt-get >/dev/null 2>&1 && dpkg-query -W -f='${Status}' connman 2>/dev/null | grep -q 'install ok installed'; then
+  echo "9999-bsafe.chroot: purging connman (conflicts with NetworkManager on recovery live)" >&2
+  DEBIAN_FRONTEND=noninteractive apt-get purge -y connman 2>/dev/null || true
+fi
+# Do NOT enable systemd-networkd at boot (fights NetworkManager on wlan).
+systemctl disable systemd-networkd.service 2>/dev/null || true
+systemctl mask systemd-networkd.service 2>/dev/null || true
+systemctl mask systemd-networkd.socket 2>/dev/null || true
+systemctl mask systemd-networkd-wait-online.service 2>/dev/null || true
+systemctl mask systemd-networkd-wait-online@.service 2>/dev/null || true
+systemctl mask systemd-resolved.service 2>/dev/null || true
+systemctl disable iwd.service 2>/dev/null || true
+systemctl mask iwd.service 2>/dev/null || true
+# No inbound firewall on recovery live (old laptop bundle blocked DHCP/DNS and SMB).
+systemctl disable ufw.service 2>/dev/null || true
+systemctl mask ufw.service 2>/dev/null || true
+systemctl mask nftables.service 2>/dev/null || true
+if command -v apt-get >/dev/null 2>&1 && dpkg-query -W -f='${Status}' ufw 2>/dev/null | grep -q 'install ok installed'; then
+  echo "9999-bsafe.chroot: purging ufw (not used on recovery live)" >&2
+  DEBIAN_FRONTEND=noninteractive apt-get purge -y ufw 2>/dev/null || true
+fi
+systemctl disable systemd-timesyncd.service 2>/dev/null || true
+systemctl mask systemd-timesyncd.service 2>/dev/null || true
+systemctl mask systemd-timesyncd.socket 2>/dev/null || true
+systemctl mask systemd-time-wait-sync.service 2>/dev/null || true
+systemctl mask proc-sys-fs-binfmt_misc.automount 2>/dev/null || true
+systemctl mask proc-sys-fs-binfmt_misc.mount 2>/dev/null || true
+for _remote in ssh.service ssh.socket sshd.service sshd.socket \
+  avahi-daemon.service avahi-daemon.socket \
+  cups.service cups.socket cups-browsed.service \
+  rpcbind.service rpcbind.socket vsftpd.service; do
+  systemctl disable "$_remote" 2>/dev/null || true
+  systemctl mask "$_remote" 2>/dev/null || true
+done
+
+# Boot order: USB automount gate, Wi-Fi prep + NetworkManager, deferred NVMe, recovery UI.
+systemctl enable bsafe-usb-automount-ready.service
+systemctl enable bsafe-wifi-stack.service 2>/dev/null || true
+systemctl unmask NetworkManager.service 2>/dev/null || true
+systemctl enable NetworkManager.service 2>/dev/null || true
+# Drop Ubuntu desktop NM snippets that point DNS at systemd-resolved or leave
+# Ethernet unmanaged (recovery uses NM for both wifi and ethernet).
+rm -f /usr/lib/NetworkManager/conf.d/10-dns-resolved.conf 2>/dev/null || true
+rm -f /usr/lib/NetworkManager/conf.d/10-globally-managed-devices.conf 2>/dev/null || true
+systemctl enable bsafe-deferred-storage.service 2>/dev/null || true
+if command -v apt-mark >/dev/null 2>&1; then
+  apt-mark manual linux-firmware 2>/dev/null || true
+  apt-mark manual network-manager 2>/dev/null || true
+fi
+# Touchpad: x-session-setup only (avoid duplicate udev/modprobe at multi-user).
+systemctl disable bsafe-touchpad-enable.service 2>/dev/null || true
+# Logind power key: LightDM ExecStartPost only.
+systemctl disable bsafe-apply-logind-powerkey.service 2>/dev/null || true
+systemctl enable bsafe-recovery-web.service
+systemctl enable bsafe-gui-teardown.service
+
+# lightdm.service ships with the lightdm package. If the unit is missing, apt in the chroot did not
+# install it (broken stage, mirror glitch, or list drift). Install then enable, or fail clearly.
+lightdm_ok=
+for p in /usr/lib/systemd/system/lightdm.service /lib/systemd/system/lightdm.service; do
+  if [ -f "$p" ]; then
+    lightdm_ok=1
+    break
+  fi
+done
+if [ -z "$lightdm_ok" ] && command -v apt-get >/dev/null 2>&1; then
+  echo "9999-bsafe.chroot: no lightdm.service on disk; installing lightdm" >&2
+  env DEBIAN_FRONTEND=noninteractive apt-get install -y lightdm lightdm-gtk-greeter || true
+  for p in /usr/lib/systemd/system/lightdm.service /lib/systemd/system/lightdm.service; do
+    if [ -f "$p" ]; then
+      lightdm_ok=1
+      break
+    fi
+  done
+fi
+if [ -z "$lightdm_ok" ]; then
+  echo "9999-bsafe.chroot: ERROR: lightdm is required but lightdm.service is missing under /usr/lib or /lib." >&2
+  exit 1
+fi
+systemctl enable lightdm.service
+
+systemctl enable bsafe-graphical-vt.service

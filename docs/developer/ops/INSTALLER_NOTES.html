@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSAFE Installer and Deployment Notes</title>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="doc-header">
+    <a href="../../README.html" class="brand doc-logo-wrap" aria-label="BSAFE home"><img src="../../assets/images/banner-main.svg" alt="BSAFE" class="brand-logo-img" width="180" height="36" decoding="async"></a>
+    <span class="doc-title">Documentation</span>
+    <nav class="doc-nav"><a href="../../README.html">Docs index</a></nav>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="crumbs"><a href="../../README.html">Docs index</a> / Operations</div>
+      <h1>BSAFE Installer and Deployment Notes</h1>
+
+      <h2>1. Installer privilege and scope</h2>
+      <ul>
+        <li>Installer is per-machine and must run elevated (administrator).</li>
+        <li>Service install and registry writes are machine-scoped.</li>
+      </ul>
+
+      <h2>2. Installer UI: Upgrade, Remove</h2>
+      <p>When you run the MSI interactively (without <code>/qn</code>):</p>
+      <ul>
+        <li><strong>Fresh install (BSAFE not installed)</strong> – Welcome leads directly to Manager join options, then license, then install. No choice screen.</li>
+        <li><strong>Already installed</strong> – Welcome leads to a choice screen with two options: <strong>Upgrade (install newer version)</strong> and <strong>Remove (uninstall)</strong>. Upgrade is greyed out when the installed version matches the package version.</li>
+      </ul>
+      <p>Detection uses registry:</p>
+      <ul>
+        <li><code>HKLM\Software\bsafe</code> <code>Installed</code> – presence indicates an existing install (used to show the Upgrade/Remove choice screen; when absent, Welcome goes directly to Manager join for fresh install).</li>
+        <li><code>HKLM\Software\bsafe\Config</code> <code>InstalledVersion</code> – used to grey out Upgrade when the version matches the MSI.</li>
+        <li><code>HKLM\Software\bsafe\Installer</code> <code>ProductCode</code> – product GUID for the installed package; used when Remove runs standard uninstall.</li>
+      </ul>
+      <p>After choosing Upgrade, the wizard continues with license and install. Choosing Remove: you see ConfirmRemoveDlg. Clicking Remove starts the <strong>same Windows Installer uninstall</strong> as Add/Remove Programs: the bootstrap wizard exits, then <code>msiexec /x {ProductCode}</code> runs for the product code stored at <code>HKLM\Software\bsafe\Installer</code> <code>ProductCode</code> (interactive uninstall UI, not silent). A UI custom action uses <code>cmd /c start</code> so the new <code>msiexec</code> session begins after this MSI UI closes, which avoids &quot;another program is being installed&quot; (1618) from a nested uninstall in the same session.</p>
+      <p><strong>Troubleshooting Remove:</strong> If nothing happens, confirm <code>ProductCode</code> exists under <code>HKLM\Software\bsafe\Installer</code> and that you launched the MSI elevated (same as a normal per-machine uninstall).</p>
+
+      <h3>UI flow and cost calculation</h3>
+      <p>The installer skips the directory selection screen (InstallDirDlg). Flow: Welcome &rarr; ManagerJoinDlg or BsafeChoiceDlg &rarr; License &rarr; VerifyReadyDlg (Ready to Install). The "Computing space requirements" step runs when transitioning from License to VerifyReadyDlg (CostInitialize, FileCost, CostFinalize in the UI sequence).</p>
+      <p><strong>If cost calculation feels slow:</strong> The MSI sets <code>MSIFASTINSTALL=3</code> (skip restore point + only file costing) to speed this up. Override via command line: <code>msiexec /i bsafe_agent.msi MSIFASTINSTALL=0</code> to restore full costing. Large packages (thousands of files/components) can hit MSI limits; BSAFE has a small footprint (~20 components). Slow disks, antivirus, or network drives can also delay costing.</p>
+
+      <h2>3. Installed components</h2>
+      <table>
+        <thead><tr><th>Binary</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td><code>bsafe.exe</code></td><td>CLI agent (backup, restore, verify, all repo operations)</td></tr>
+          <tr><td><code>bsafe_service.exe</code></td><td>Windows service (scheduling, IPC, updates)</td></tr>
+          <tr><td><code>bsafe_ui.exe</code></td><td>WPF desktop configurator (GUI, no Windows App Runtime required)</td></tr>
+          <tr><td><code>bsafe_flashback.exe</code></td><td>Optional <strong>BSAFE Flashback</strong> MSI: Explorer recover (<code>C:\Program Files\BSAFE Flashback\</code>)</td></tr>
+          <tr><td><code>bsafe_liveguard.exe</code></td><td>Optional <strong>BSAFE LiveGuard</strong> MSI: Explorer crash-copy settings (<code>C:\Program Files\BSAFE LiveGuard\</code>)</td></tr>
+        </tbody>
+      </table>
+      <p>Agent binaries install to <code>C:\Program Files\BSAFE\</code>. The install folder is appended to the system PATH so <code>bsafe.exe</code> is globally accessible from any terminal.</p>
+      <p>The Agent, Manager, Flashback, and LiveGuard MSIs register Explorer type names for the BSAFE extension family (<code>.bst</code>, <code>.bse</code>, <code>.bsm</code>, <code>.bdm</code>, <code>.bsb</code>, <code>.bsi</code>, <code>.bspack</code>, <code>.bscat</code>) under <code>HKLM\Software\Classes</code>. Those type-name keys share one component GUID so uninstalling one product does not strip associations still owned by another. <strong>Open/DefaultIcon</strong> is registered only by the Agent (or Manager when Agent is absent), never by Flashback/LiveGuard, so add-on install order cannot orphan handlers. Open/icon registry values use <code>[INSTALLFOLDER]…</code> paths (not cross-component <code>[#fileId]</code> references) so ICE69 stays clean. After install the MSI runs <code>ie4uinit.exe -show</code> so Explorer picks up the associations without a logoff.</p>
+      <p>Windows service: <code>BSAFEService</code> (auto-start, LocalSystem).</p>
+      <p><strong>BSAFE Flashback</strong> is a separate package (<code>bsafe_flashback.msi</code>). It requires Agent already installed (launch condition), registers a file Explorer verb (not folders), and enables Agent self-service recover while installed. Current release: list previous file versions and restore / Save as via service IPC. Folder recover is not shipped. See <a href="../../user/USER_FLASHBACK.html">USER_FLASHBACK.html</a> and <a href="../bsafe/FLASHBACK.html">FLASHBACK.html</a>.</p>
+      <p><strong>BSAFE LiveGuard</strong> is a separate package (<code>bsafe_liveguard.msi</code>). It requires Agent already installed, registers an Explorer verb for per-file crash-copy settings, and sets <code>Software\bsafe\LiveGuard\Installed=1</code> so the Agent enables LiveGuard. See <a href="../../user/USER_LIVEGUARD.html">USER_LIVEGUARD.html</a> and <a href="../LIVEGUARD_PLAN.md">LIVEGUARD_PLAN.md</a>.</p>
+
+      <h2>4. Initial configuration defaults</h2>
+      <p>Written to <code>HKLM\Software\bsafe\Config\</code>:</p>
+      <table>
+        <thead><tr><th>Key</th><th>Default</th></tr></thead>
+        <tbody>
+          <tr><td><code>InstalledVersion</code></td><td>Set from build (<code>Directory.Build.props</code> / WiX <code>BSAFE_VERSION</code>), not a fixed literal</td></tr>
+          <tr><td><code>UpdateChannel</code></td><td><code>stable</code></td></tr>
+          <tr><td><code>ConfigSchemaVersion</code></td><td><code>1</code></td></tr>
+          <tr><td><code>SigningPolicy</code></td><td><code>authenticode+sha256</code> (audit W3.15: default raised from <code>sha256-required</code>; <code>none</code> is refused at runtime unless <code>BSAFE_ALLOW_UNSIGNED_UPDATES=1</code> is in the service environment)</td></tr>
+          <tr><td><code>LocalIpcTrustMode</code></td><td><code>enforced</code> (upgrade-safe: not overwritten if already set)</td></tr>
+          <tr><td><code>ServiceFailureActionsEnabled</code></td><td><code>1</code></td></tr>
+          <tr><td><code>ServiceFailureRestartDelaySec</code></td><td><code>60</code></td></tr>
+        </tbody>
+      </table>
+
+      <h2>5. Environment variables</h2>
+      <table>
+        <thead><tr><th>Variable</th><th>Value</th></tr></thead>
+        <tbody>
+          <tr><td><code>BSAFE_BRAND_DOMAIN</code></td><td><code></code></td></tr>
+          <tr><td><code>BSAFE_PORTAL_URL</code></td><td><code></code></td></tr>
+          <tr><td><code>BSAFE_LICENSE_SERVER_URL</code></td><td><code></code></td></tr>
+          <tr><td><code>BSAFE_INSTALL_DIR</code></td><td>Install folder (e.g. <code>C:\Program Files\BSAFE\</code>). Use <code>%BSAFE_INSTALL_DIR%bsafe.exe</code> if PATH is not yet updated.</td></tr>
+          <tr><td><code>Path</code></td><td>Install folder is appended to system PATH so <code>bsafe.exe</code> can be run from any terminal. Open a new terminal after install for PATH changes to take effect.</td></tr>
+        </tbody>
+      </table>
+
+      <h2>6. Upgrade behavior</h2>
+      <ul>
+        <li><code>LocalIpcTrustMode</code> is upgrade-safe. Existing value is preserved if already set.</li>
+        <li>Updater state and logs live under <code>%ProgramData%\BSAFE\Updater</code>.</li>
+      </ul>
+
+      <h2>7. Build notes</h2>
+      <ul>
+        <li>WiX project packages binaries from <code>artifacts\native\x64\&lt;Configuration&gt;\</code>.</li>
+        <li>Ensure <code>bsafe.exe</code> and <code>bsafe_service.exe</code> exist before MSI build.</li>
+        <li>Ensure <code>bsafe_ui</code> build output exists at: <code>artifacts\bin\bsafe_ui\x64\Release\net8.0-windows\win-x64\</code> (including <code>bsafe_ui.exe</code>).</li>
+      </ul>
+
+      <h3>MSI install arguments</h3>
+      <p>Silent install and optional pre-configuration:</p>
+      <pre>msiexec /i bsafe_agent.msi /qn</pre>
+      <p>With license server URL and Manager join key:</p>
+      <pre>msiexec /i bsafe_agent.msi /qn LICENSE_SERVER_URL="https://api.example.com" MANAGER_JOIN_KEY="your-join-key"</pre>
+      <p>Optional: <code>MANAGER_SERVER_URL</code> overrides the Manager URL when different from the license server. <code>NOSTART=1</code> skips launching BSAFE Agent after a UI install.</p>
+      <h4>Interactive (GUI) install</h4>
+      <p>When run without <code>/qn</code>, the installer shows a wizard. On fresh install, Welcome leads to "Select a Management Option" (Manager join); on upgrade/remove, to the choice screen. The install directory is fixed to <code>C:\Program Files\BSAFE\</code> (no directory picker). After a successful install or upgrade, <strong>BSAFE Agent</strong> starts automatically unless you pass <code>NOSTART=1</code> on the <code>msiexec</code> command line.</p>
+      <ul>
+        <li><strong>Yes, join a Manager</strong> – Enter the Manager URL and connection key. These are written to <code>HKLM\Software\bsafe\Config</code> on first install.</li>
+        <li><strong>No, install standalone</strong> – Skips Manager configuration. The agent can be joined later from BSAFE Agent (<strong>Manage</strong>).</li>
+      </ul>
+      <table>
+        <thead><tr><th>Argument</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>/qn</code></td><td>Silent install (no UI)</td></tr>
+          <tr><td><code>LICENSE_SERVER_URL</code></td><td>License server URL (env + registry). Default: </td></tr>
+          <tr><td><code>MANAGER_SERVER_URL</code></td><td>Manager URL (registry). Defaults to LICENSE_SERVER_URL when not set</td></tr>
+          <tr><td><code>MANAGER_JOIN_KEY</code></td><td>Manager connection/join key (registry)</td></tr>
+          <tr><td><code>NOSTART=1</code></td><td>Do not launch BSAFE Agent after a UI install</td></tr>
+          <tr><td><code>BSAFE_INSTALL_AGENT_GUI=1</code></td><td>On <strong>Windows Server Core</strong> only: install the desktop UI and its self-contained runtime anyway (default on Core is CLI + service only)</td></tr>
+        </tbody>
+      </table>
+
+      <h3>MSI build command</h3>
+      <pre>dotnet build "bsafe_installer/bsafe_installer.wixproj" -c Release -p:Platform=x64</pre>
+      <p>PE Builder (self-contained app plus <code>tools</code>, <code>bsafe_ui\RecoveryMedia</code>, and <code>dist\recovery-publish</code> from <code>StagePeBuilderBundle</code>):</p>
+      <pre>dotnet build "bsafe_pe_builder_installer/bsafe_pe_builder_installer.wixproj" -c Release -p:Platform=x64</pre>
+      <p>Output: <code>artifacts\installers\bsafe_pe_builder\Release\bsafe_pe_builder.msi</code>. Installs under <code>Program Files\BSAFE PE Builder\</code> (same WixUI banners as the Agent/Manager installers).</p>
+
+      <h3>Recovery/PE build</h3>
+      <pre>msbuild bsafe\bsafe.vcxproj /p:Configuration=Recovery /p:Platform=x64 /p:SolutionDir=&lt;repo&gt;\ /t:Build</pre>
+      <p>Produces <code>artifacts\native\x64\Recovery\bsafe_recovery.exe</code> for WinPE rescue disks.</p>
+
+      <h2>8. Agent GUI and .NET (MSI)</h2>
+      <p><strong>Separate .NET Desktop Runtime install:</strong> Not required. Release <code>bsafe_agent.msi</code> packages <code>bsafe_ui.exe</code> as a <strong>self-contained</strong> .NET 8 WPF app: the Windows Desktop runtime files live under <code>Program Files\BSAFE\</code> next to the executable (and sibling DLLs). Nothing is registered into the shared <code>Program Files\dotnet\</code> store for the GUI to run.</p>
+      <p><strong>Windows Server Core (headless SKU):</strong> The installer reads <code>HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\InstallationType</code>. When it equals <code>Server Core</code>, the <strong>BSAFE Agent (desktop UI)</strong> feature is set to install level 0: <code>bsafe_ui.exe</code>, the Start Menu shortcut, and the self-contained .NET payload in that feature are <strong>not</strong> installed (the MSI file still contains them for desktop clients). <code>bsafe.exe</code> and <code>bsafe_service.exe</code> install as usual. Override: <code>msiexec /i bsafe_agent.msi BSAFE_INSTALL_AGENT_GUI=1</code> if you use desktop compatibility / FOD and want the GUI on Core.</p>
+      <p><strong>Server with Desktop Experience</strong> and <strong>Windows client</strong> SKUs keep other <code>InstallationType</code> values (for example <code>Server</code> or <code>Client</code>), so the GUI feature installs by default. There is no reliable MSI-time signal for &quot;no monitor&quot; on those editions.</p>
+      <p>Local <strong>Debug</strong> builds of <code>bsafe_ui</code> remain framework-dependent for a smaller dev loop; use <strong>Release</strong> (or <code>dotnet publish</code> with <code>--self-contained</code>) when validating the same layout as the installer.</p>
+
+      <h2>9. Storage drivers (PE rescue only)</h2>
+      <p>The main BSAFE installer does <strong>not</strong> install storage drivers (storahci, stornvme, etc.). Those drivers are intended for <strong>PE rescue media</strong> (USB, ISO, CD, DVD) used for bare-metal recovery and <a href="../bsafe/DHR.html">Different Hardware Restore (DHR)</a>.</p>
+      <p>When restoring from a normal desktop install and using <code>--dhr</code>, pass <code>--driver-path &lt;folder&gt;</code> to point to a folder containing the driver INFs, or boot from PE rescue media where the bundled drivers are included.</p>
+
+      <h2>Related</h2>
+      <ul>
+        <li><a href="../protocol/ARCHITECTURE_BASELINE.html">Architecture</a> - how CLI, service, and GUI connect</li>
+        <li><a href="RUNTIME_SMOKE_CHECKLIST.html">Runtime smoke checklist</a></li>
+      </ul>
+    </div>
+  </div>
+  <footer class="doc-footer"><a href="">BSAFE Software</a> &nbsp;&ndash;&nbsp; &#169; 2026 . &nbsp;&ndash;&nbsp; All rights reserved.</footer>
+</body>
+</html>

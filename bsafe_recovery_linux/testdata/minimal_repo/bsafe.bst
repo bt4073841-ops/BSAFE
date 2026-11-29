@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bsafe>
+<latest>demo-2026-04-05T12-00-00Z.bsm</latest>
+<identity>
+<computerName>linux-ci-host</computerName>
+<dnsHostName>ci.example</dnsHostName>
+<captureTimeIso>2026-04-05T12:00:00Z</captureTimeIso>
+</identity>
+<boot>
+<systemVolume>C:</systemVolume>
+</boot>
+<volumes>{}</volumes>
+<last_run>
+<operation>backup</operation>
+<result>ok</result>
+<started>2026-04-05T11:00:00Z</started>
+<finished>2026-04-05T11:05:00Z</finished>
+<duration>300</duration>
+</last_run>
+</bsafe>

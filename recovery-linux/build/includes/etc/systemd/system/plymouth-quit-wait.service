@@ -1,0 +1,12 @@
+[Unit]
+Description=BSAFE stub plymouth-quit-wait (Plymouth stays up until X paints splash)
+# graphical.target normally Wants= this unit. The stock unit blocks until Plymouth exits;
+# we exit immediately so graphical boot proceeds while Plymouth still shows the BSAFE logo.
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+
+[Install]
