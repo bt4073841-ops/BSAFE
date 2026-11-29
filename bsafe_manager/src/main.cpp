@@ -561,7 +561,7 @@ static void print_manager_ready_banner(const std::string& proto, uint16_t port, 
             << con_reset();
   std::cout << "\n"
             << con_dim() << "  Default login:" << con_reset() << "  admin  " << con_dim() << "/" << con_reset()
-            << "  bsafe\n";
+            << "  admin\n";
 
   std::cout << "\n"
             << con_bold() << con_yellow() << "  AGENT CONNECTION KEY\n"
@@ -2678,31 +2678,8 @@ static void save_users(const fs::path& dbPath, const std::vector<UserRecord>& us
   }
 }
 
-// Generate a 24-character bootstrap password from a CSPRNG, restricted to an
-// alphabet that is unambiguous when read off a console / printout (no 0/O/1/l/I).
-// PBKDF2-SHA256 protects the on-disk hash; this just keeps the printed value
-// readable for the operator who will be typing it once.
-static std::string generate_bootstrap_password() {
-  static const char kAlphabet[] =
-      "ABCDEFGHJKLMNPQRSTUVWXYZ"  // no I, O
-      "abcdefghijkmnopqrstuvwxyz" // no l
-      "23456789";                 // no 0, 1
-  const size_t alphaLen = sizeof(kAlphabet) - 1;
-  const int len = 24;
-  std::vector<uint8_t> rnd(len);
-  if (BCryptGenRandom(nullptr, rnd.data(), (ULONG)len, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) {
-    throw std::runtime_error("BCryptGenRandom failed for bootstrap password");
-  }
-  std::string out;
-  out.resize(len);
-  for (int i = 0; i < len; ++i) {
-    out[i] = kAlphabet[rnd[i] % alphaLen];
-  }
-  return out;
-}
-
 // Lock down a file so only LocalSystem and the local Administrators group can
-// read it. Used for the one-time bootstrap admin password file. Failure is
+// read it. Used for the bootstrap admin password reminder file. Failure is
 // non-fatal but loudly logged: we would rather the credential exist with
 // default ACLs than not exist at all.
 static void restrict_credentials_file_acl(const fs::path& path) {
@@ -2748,12 +2725,26 @@ static fs::path write_bootstrap_credentials_file(const fs::path& dataDir,
   f << "Username: " << username << "\r\n";
   f << "Password: " << password << "\r\n";
   f << "\r\n";
-  f << "First login REQUIRES a password change. After you have logged in and\r\n";
-  f << "set a new password, DELETE THIS FILE. The password above grants full\r\n";
-  f << "administrative control of the BSAFE manager.\r\n";
+  f << "Default technician login is username admin / password admin.\r\n";
+  f << "Change the password when you are ready; the login page prefills these\r\n";
+  f << "only while the default password is still in use. DELETE THIS FILE after\r\n";
+  f << "you no longer need the reminder.\r\n";
   f.close();
   restrict_credentials_file_acl(credPath);
   return credPath;
+}
+
+static constexpr const char* kDefaultAdminUsername = "admin";
+static constexpr const char* kDefaultAdminPassword = "admin";
+
+static bool admin_still_using_default_password(const fs::path& dataDir) {
+  std::lock_guard<std::mutex> ulock(g_userDbMtx);
+  auto users = load_users(users_db_path(dataDir));
+  for (const auto& u : users) {
+    if (u.username != kDefaultAdminUsername) continue;
+    return verify_password(kDefaultAdminPassword, u.passwordHash, u.salt);
+  }
+  return false;
 }
 
 static void ensure_default_admin(const fs::path& dataDir) {
@@ -2764,27 +2755,27 @@ static void ensure_default_admin(const fs::path& dataDir) {
     std::string r = normalize_role(u.role);
     if (r == "admin" || r == "superadmin") return; // at least one privileged admin exists
   }
-  std::string password = generate_bootstrap_password();
   UserRecord admin;
-  admin.username = "admin";
+  admin.username = kDefaultAdminUsername;
   std::string salt;
-  admin.passwordHash = hash_password(password, salt);
+  admin.passwordHash = hash_password(kDefaultAdminPassword, salt);
   admin.salt = salt;
   admin.role = "admin";
-  admin.mustChangePassword = true;
+  admin.mustChangePassword = false;
   admin.created = iso_utc_now();
   users.push_back(admin);
   save_users(dbPath, users);
   fs::path credPath = write_bootstrap_credentials_file(
-      dataDir, "admin", password,
+      dataDir, kDefaultAdminUsername, kDefaultAdminPassword,
       "First-run bootstrap. No administrator existed in users.bst.");
   audit_event(dataDir, "admin_bootstrap", "SYSTEM", "admin", "success", "",
-              "Bootstrap admin created. Credentials written to " + credPath.string() + ".");
+              "Bootstrap admin created (admin/admin). Credentials written to " + credPath.string() + ".");
   std::cout << con_dim()
             << "  ============================================================\n"
-            << "  Created bootstrap admin 'admin'.\n"
-            << "  Password written to: " << credPath.string() << "\n"
-            << "  Open the file, log in, change the password, then DELETE it.\n"
+            << "  Created bootstrap admin '" << kDefaultAdminUsername << "' / '"
+            << kDefaultAdminPassword << "'.\n"
+            << "  Login page prefills these until you change the password.\n"
+            << "  Reminder also written to: " << credPath.string() << "\n"
             << "  ============================================================\n"
             << con_reset();
 }
@@ -2798,11 +2789,10 @@ static bool check_admin_reset_file(const fs::path& dataDir) {
   std::error_code ec;
   if (!fs::exists(resetFile, ec)) return false;
 
-  runtime_log(dataDir, "WARNING: RESET_ADMIN_PASSWORD file detected - regenerating admin password.");
-  std::cerr << "\n  *** SECURITY WARNING: Admin password is being regenerated via RESET_ADMIN_PASSWORD file. ***\n"
+  runtime_log(dataDir, "WARNING: RESET_ADMIN_PASSWORD file detected - resetting admin password to default.");
+  std::cerr << "\n  *** SECURITY WARNING: Admin password is being reset via RESET_ADMIN_PASSWORD file. ***\n"
             << "  *** If you did not create this file, investigate immediately. ***\n\n";
 
-  std::string newPassword = generate_bootstrap_password();
   {
     std::lock_guard<std::mutex> ulock(g_userDbMtx);
     fs::path dbPath = users_db_path(dataDir);
@@ -2810,11 +2800,11 @@ static bool check_admin_reset_file(const fs::path& dataDir) {
 
     bool found = false;
     for (auto& u : users) {
-      if (u.username == "admin") {
+      if (u.username == kDefaultAdminUsername) {
         std::string salt;
-        u.passwordHash = hash_password(newPassword, salt);
+        u.passwordHash = hash_password(kDefaultAdminPassword, salt);
         u.salt = salt;
-        u.mustChangePassword = true;
+        u.mustChangePassword = false;
         found = true;
         break;
       }
@@ -2822,12 +2812,12 @@ static bool check_admin_reset_file(const fs::path& dataDir) {
 
     if (!found) {
       UserRecord admin;
-      admin.username = "admin";
+      admin.username = kDefaultAdminUsername;
       std::string salt;
-      admin.passwordHash = hash_password(newPassword, salt);
+      admin.passwordHash = hash_password(kDefaultAdminPassword, salt);
       admin.salt = salt;
       admin.role = "admin";
-      admin.mustChangePassword = true;
+      admin.mustChangePassword = false;
       admin.created = iso_utc_now();
       users.push_back(admin);
     }
@@ -2836,18 +2826,18 @@ static bool check_admin_reset_file(const fs::path& dataDir) {
   }
 
   fs::path credPath = write_bootstrap_credentials_file(
-      dataDir, "admin", newPassword,
-      "RESET_ADMIN_PASSWORD trigger. Operator-requested password regeneration.");
+      dataDir, kDefaultAdminUsername, kDefaultAdminPassword,
+      "RESET_ADMIN_PASSWORD trigger. Operator-requested reset to default admin/admin.");
   audit_event(dataDir, "admin_password_reset", "SYSTEM", "admin", "success", "",
-              "Password reset via RESET_ADMIN_PASSWORD file. New credentials written to " + credPath.string() + ".");
+              "Password reset via RESET_ADMIN_PASSWORD to admin/admin. Reminder written to " + credPath.string() + ".");
 
   fs::remove(resetFile, ec);
   if (ec) {
     std::cerr << "  Warning: could not delete RESET_ADMIN_PASSWORD file: " << ec.message() << "\n";
   } else {
-    std::cout << "  Admin password regenerated. New credentials written to:\n";
+    std::cout << "  Admin password reset to default (admin / admin). Reminder written to:\n";
     std::cout << "    " << credPath.string() << "\n";
-    std::cout << "  Log in, change the password, then DELETE that file.\n" << std::flush;
+    std::cout << "  Login page will prefill until you change the password.\n" << std::flush;
   }
   return true;
 }
@@ -7377,6 +7367,17 @@ static HttpResponse handle_request(ServerState& st, const HttpRequest& req) {
     return resp;
   }
 
+  // Technician convenience: prefill admin/admin only while that password is still set.
+  if (req.method == "GET" && req.path == "/auth/login-defaults") {
+    resp.contentType = "application/json";
+    if (admin_still_using_default_password(st.dataDir)) {
+      resp.body = "{\"prefill\":true,\"username\":\"admin\",\"password\":\"admin\"}\n";
+    } else {
+      resp.body = "{\"prefill\":false}\n";
+    }
+    return resp;
+  }
+
   // Static file serving (CSS, JS, images) - no session required
   if (req.method == "GET" && req.path.rfind("/static/", 0) == 0 && req.path.size() > 8) {
     return serve_static_file(st.dataDir, req.path.substr(1)); // strip leading /
@@ -8848,17 +8849,15 @@ static void print_help() {
     "\n"
     "Dashboard:\n"
     "  Open https://localhost:<port>/ in a web browser.\n"
-    "  Bootstrap login: username 'admin'. Password is generated on first run\n"
-    "  and written to <data-dir>\\initial_admin_credentials.txt with an ACL\n"
-    "  restricted to LocalSystem and Administrators. You will be required to\n"
-    "  change it on first login. DELETE that file once you have logged in.\n"
+    "  Default login: username 'admin' / password 'admin'.\n"
+    "  The login page prefills these while the default password is unchanged.\n"
+    "  A reminder is also written to <data-dir>\\initial_admin_credentials.txt.\n"
     "\n"
     "Password reset:\n"
     "  If you lose the admin password, create an empty file named\n"
     "  RESET_ADMIN_PASSWORD in the data directory. The server detects it\n"
-    "  within 5 seconds, regenerates a fresh random admin password, writes\n"
-    "  it to initial_admin_credentials.txt, and deletes the trigger file.\n"
-    "  The admin will be prompted to change the password on next login.\n";
+    "  within 5 seconds, resets admin to admin/admin, refreshes the reminder\n"
+    "  file, and deletes the trigger file.\n";
 }
 
 // ---------------------------------------------------------------------------
