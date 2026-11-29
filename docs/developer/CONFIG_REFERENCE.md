@@ -67,18 +67,18 @@ Set by the installer (system env) or for dev/testing.
 | Variable | Description |
 |----------|-------------|
 | `BSAFE_LOCAL_IPC_TRUST_MODE` | Overrides registry `LocalIpcTrustMode` (e.g. `permissive` for dev). |
-| `BSAFE_BRAND_DOMAIN` | Branding domain (e.g. `example.com`). |
-| `BSAFE_PORTAL_URL` | Portal URL (installer default). |
-| `BSAFE_LICENSE_SERVER_URL` | License server URL (installer). |
+| `BSAFE_BRAND_DOMAIN` | Optional branding domain (e.g. `example.com`). Community installer does **not** set this. |
+| `BSAFE_PORTAL_URL` | Optional portal URL. Community installer does **not** set this. |
+| `BSAFE_LICENSE_SERVER_URL` | Optional license server URL. Community installer does **not** set this (no portal). |
 | `BSAFE_INSTALL_DIR` | Install directory (installer adds to Path and sets this). |
-| `BSAFE_ENROLLMENT_POLICY` | **Manager only.** `pairing-required` (or `strict`): new agents must present a one-time secret from `POST /api/agents/enroll` (or MSI `MANAGER_PAIRING_SECRET`). If unset, the Manager defaults to **trust-on-first-use**: any holder of the Manager API key can enroll a new machine id on first `/api/register`, heartbeat, or WebSocket connect. |
+| `BSAFE_ENROLLMENT_POLICY` | **Manager only** (not in this public tree). `pairing-required` (or `strict`): new agents must present a one-time secret from `POST /api/agents/enroll` (or MSI `MANAGER_PAIRING_SECRET`). |
 
 ---
 
 ## Version source (build time)
 
-**`Directory.Build.props`** at the repo root sets `<BsafeVersion>` (four parts: `major.minor.patch.build`, e.g. `0.1.0.0`). That value flows to C++ `bsafe_version.h`, `BSAFE_VERSION_STR` / `BSAFE_VERSION_DEFAULT`, `bsafe_ui` assembly metadata, and WiX `BSAFE_VERSION`. **Release workflow:** bump `<BsafeVersion>` before you tag or publish; for CI builds use `msbuild /p:BsafeVersion=1.2.3.4` if the pipeline computes the number. The agent MSI is still named **`bsafe_agent.msi`**; file properties show the version.
+**`Directory.Build.props`** at the repo root sets `<BsafeVersion>` (four parts: `major.minor.patch.build`, e.g. `0.0.1.0`). That value flows to C++ `bsafe_version.h`, `BSAFE_VERSION_STR` / `BSAFE_VERSION_DEFAULT`, `bsafe_ui` assembly metadata, and WiX `BSAFE_VERSION`. **Release workflow:** bump `<BsafeVersion>` before you tag or publish; for CI builds use `msbuild /p:BsafeVersion=1.2.3.4` if the pipeline computes the number. The agent MSI is still named **`bsafe_agent.msi`**; file properties show the version.
 
-### Licensing portal vs build artifact naming
+### Updates (community)
 
-The Windows build produces **`bsafe_agent.msi`**. The PHP licensing server’s **`GET /api/updates/download/:version`** handler and admin upload logic currently store and look up agent files as **`BSAFE_Installer_<version>.msi`** under `<data-dir>/releases/` (see `licensing-php/api.php`). That is intentional on-disk layout for the portal until PHP naming is aligned with `bsafe_agent.msi`. Manager-hosted updates use a single file path: `<data-dir>/updates/releases/bsafe_agent.msi` (see `UPDATES_DESIGN.html`).
+The Windows build produces **`bsafe_agent.msi`**. Community self-update uses GitHub Releases (`bsafe_agent.msi` asset). See [UPDATES_GITHUB.md](UPDATES_GITHUB.md). There is no licensing portal in this repository.

@@ -31,7 +31,7 @@
         <li><strong>Backup</strong> (internal key <code>plans</code>)</li>
         <li><strong>Recover</strong></li>
         <li><strong>Reports</strong> (email reporting and scheduler catch-up settings)</li>
-        <li><strong>Manage</strong> (internal key <code>licensing</code>): fleet manager (removed) URL and <strong>Connection Key</strong> (stored as <code>ManagerApiKey</code> in the registry; same secret as <code>set-server --api-key</code>)</li>
+        <li><strong>Manage</strong> (internal key <code>licensing</code>): Manager (optional; not shipped here) URL and <strong>Connection Key</strong> (stored as <code>ManagerApiKey</code> in the registry; same secret as <code>set-server --api-key</code>)</li>
         <li><strong>License</strong> (internal key <code>license</code>): licensing server and license key</li>
         <li><strong>Logs</strong> (internal key <code>output</code>)</li>
         <li><strong>About</strong></li>
@@ -88,7 +88,7 @@
       <h2>Manage (Manager and recovery kit)</h2>
       <p>Section title: <strong>Manage</strong>. The screen has two topic areas in one scroll:</p>
       <ol>
-        <li><strong>fleet manager (removed) connection:</strong> <strong>Manager URL</strong>, <strong>Connection Key</strong>, and <strong>Manager HTTPS / TLS</strong> (checkbox to skip TLS verification when the Manager uses HTTPS with a self-signed certificate, a private CA, or another cert Windows does not trust; common on internal networks). The checkbox state is loaded from <code>HKLM\SOFTWARE\bsafe\Config\ManagerSkipCertVerify</code> when status refreshes (for example after install or Save). Buttons: <strong>Save</strong>, <strong>Test Connection</strong>, <strong>Clear</strong>.</li>
+        <li><strong>Manager (optional; not shipped here) connection:</strong> <strong>Manager URL</strong>, <strong>Connection Key</strong>, and <strong>Manager HTTPS / TLS</strong> (checkbox to skip TLS verification when the Manager uses HTTPS with a self-signed certificate, a private CA, or another cert Windows does not trust; common on internal networks). The checkbox state is loaded from <code>HKLM\SOFTWARE\bsafe\Config\ManagerSkipCertVerify</code> when status refreshes (for example after install or Save). Buttons: <strong>Save</strong>, <strong>Test Connection</strong>, <strong>Clear</strong>.</li>
         <li><strong>Recovery kit and offline escrow:</strong> short explanation, path <code>%ProgramData%\BSAFE\Agent\Escrow</code>, status lines for the default backup repo / encryption / stored repo passphrase, buttons <strong>Export recovery kit</strong>, <strong>Create escrow file</strong>, <strong>Open escrow folder</strong>. Requires an active license for export and escrow create. Escrow create is enabled only when the repo is encrypted at rest and this agent has a stored repo passphrase. Details: <a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a>.</li>
       </ol>
       <p>The Agent MSI setup wizard shows the same Manager URL, connection key, and TLS skip option on the management step for both new installs and upgrades (when you choose Upgrade).</p>

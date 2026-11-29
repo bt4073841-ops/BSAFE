@@ -217,9 +217,7 @@
         </Component>
         <Component Id="cmpBrandingEnv" Guid="D39C2255-BE54-4E8E-82F6-B9495074E8C3" Bitness="always64">
           <CreateFolder />
-          <Environment Id="envBrandDomain" Name="BSAFE_BRAND_DOMAIN_DISABLED" Action="set" Part="all" Value="" System="yes" />
-          <Environment Id="envPortalUrl" Name="BSAFE_PORTAL_URL_DISABLED" Action="set" Part="all" Value="" System="yes" />
-          <!-- License portal removed: BSAFE_LICENSE_SERVER_URL no longer set -->
+          <!-- Community: do not inject BSAFE_BRAND_DOMAIN / BSAFE_PORTAL_URL / BSAFE_LICENSE_SERVER_URL -->
           <Environment Id="envBsafeInstallDir" Name="BSAFE_INSTALL_DIR" Action="set" Part="all" Value="[INSTALLFOLDER]" System="yes" />
           <RegistryValue Root="HKLM" Key="Software\bsafe\Installer" Name="BrandingEnvSet" Type="integer" Value="1" KeyPath="yes" />
           <RegistryValue Root="HKLM" Key="Software\bsafe\Installer" Name="ProductCode" Type="string" Value="[ProductCode]" />

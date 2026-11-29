@@ -397,7 +397,14 @@ public partial class MainWindow : Window
     private static string BuildPortalUrl()
     {
         var env = Environment.GetEnvironmentVariable("BSAFE_PORTAL_URL");
-        var baseUrl = string.IsNullOrWhiteSpace(env) ? $"https://www.{BrandDomain}" : env.Trim();
+        // Community / standalone: no brand domain and no portal env → empty (do not invent https://www.).
+        string baseUrl;
+        if (!string.IsNullOrWhiteSpace(env))
+            baseUrl = env.Trim();
+        else if (!string.IsNullOrWhiteSpace(BrandDomain))
+            baseUrl = $"https://www.{BrandDomain}";
+        else
+            return "";
         while (baseUrl.EndsWith("/", StringComparison.Ordinal) || baseUrl.EndsWith("\\", StringComparison.Ordinal)) baseUrl = baseUrl[..^1];
         return baseUrl;
     }
@@ -405,7 +412,14 @@ public partial class MainWindow : Window
     private static string BuildManagedServerUrl()
     {
         var env = Environment.GetEnvironmentVariable("BSAFE_LICENSE_SERVER_URL");
-        var baseUrl = string.IsNullOrWhiteSpace(env) ? $"https://www.{BrandDomain}" : env.Trim();
+        // Community / standalone: no license server URL when unset (do not invent https://www.).
+        string baseUrl;
+        if (!string.IsNullOrWhiteSpace(env))
+            baseUrl = env.Trim();
+        else if (!string.IsNullOrWhiteSpace(BrandDomain))
+            baseUrl = $"https://www.{BrandDomain}";
+        else
+            return "";
         while (baseUrl.EndsWith("/", StringComparison.Ordinal) || baseUrl.EndsWith("\\", StringComparison.Ordinal)) baseUrl = baseUrl[..^1];
         return baseUrl;
     }

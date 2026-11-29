@@ -79,7 +79,7 @@ public partial class MainWindow
     private DispatcherTimer? _licenseRefreshTimer;
     private readonly TextBlock _licensePlanText = new()
     {
-        Text = "Activate a license to see your plan. See portal or manager for details.",
+        Text = "Community build: all features unlocked. No license portal required.",
         FontSize = 12,
         Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 160, 170, 195)),
         TextWrapping = TextWrapping.Wrap
@@ -198,7 +198,7 @@ public partial class MainWindow
         sp.Children.Add(SectionTitle("Manage"));
         sp.Children.Add(new TextBlock
         {
-            Text = "Recovery kit and offline escrow. fleet manager (removed) fleet management has been removed from this build.",
+            Text = "Recovery kit and offline escrow. Fleet Manager is not part of this community build.",
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 12),
@@ -485,7 +485,7 @@ public partial class MainWindow
                 _licensePlanText,
                 new TextBlock
                 {
-                    Text = "This build is standalone / community. Licensing portal checks and fleet manager (removed) fleet enrollment have been removed. Backup, restore, encryption, delta, and bare-metal features are fully available.",
+                    Text = "This build is standalone / community. There is no license portal and no fleet Manager in this tree. Backup, restore, encryption, delta, and bare-metal features are fully available.",
                     FontSize = 12,
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 8, 0, 0),
@@ -770,11 +770,13 @@ public partial class MainWindow
                     new TextBlock { Margin = new Thickness(0, 12, 0, 0) },
                     new TextBlock
                     {
-                        Text = "Standalone / community build. No license portal or fleet manager (removed).",
+                        Text = "Standalone / community build. No license portal. Updates come from GitHub Releases.",
                         FontSize = 12,
                         Foreground = mutedBrush,
                         TextWrapping = TextWrapping.Wrap
                     },
+                    new TextBlock { Margin = new Thickness(0, 8, 0, 0) },
+                    BtnSub("Open documentation / releases", (_, _) => SafeOpenUrl(SupportDocsUrl, "about")),
                     new TextBlock { Margin = new Thickness(0, 12, 0, 0) },
                     new TextBlock { Text = "© BSAFE", FontSize = 12, Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 140, 150, 180)) }
                 }
@@ -1326,7 +1328,7 @@ public partial class MainWindow
     {
         if (resp == null)
         {
-            _licensePlanText.Text = "Activate a license to see your plan. See portal or manager for details.";
+            _licensePlanText.Text = "Community build: all features unlocked. No license portal required.";
             _canRemoteCommand = false;
             _canBareMetal = false;
             _managerPlanNoteText.Visibility = Visibility.Collapsed;
@@ -1345,7 +1347,7 @@ public partial class MainWindow
 
         if (!activated || string.IsNullOrWhiteSpace(planName))
         {
-            _licensePlanText.Text = "Activate a license to see your plan. See portal or manager for details.";
+            _licensePlanText.Text = "Community build: all features unlocked. No license portal required.";
             _managerPlanNoteText.Visibility = Visibility.Collapsed;
             UpdateTrialBanner(planId, licenseExpiresAt, false);
             return;

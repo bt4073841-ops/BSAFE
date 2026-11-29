@@ -172,7 +172,7 @@
 
   <div class="card" style="margin-bottom:1.5rem;border:1px solid #26344d;border-radius:10px;padding:1rem 1.25rem;background:#162032">
     <h2 style="margin-top:0">GUI and operator guides</h2>
-    <p>Most users run <strong>BSAFE Agent</strong> (<code>bsafe_ui.exe</code>) and optional <strong>fleet manager (removed)</strong> in the browser. Start with <a href="USER_GETTING_STARTED.html">Getting started</a>, the <a href="USER_CONFIGURATOR_REFERENCE.html">Agent UI map</a>, <a href="USER_LOCAL_MANAGER_GUIDE.html">Manager guide</a>, and <a href="USER_MANAGER_RECOVER_REMOTE.html">Manager recover and remote browsing</a>. Encrypted-repo break-glass: <a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a>. The <strong>command reference below</strong> is the full <code>bsafe.exe</code> surface (including Server Core and automation).</p>
+    <p>Most users run <strong>BSAFE Agent</strong> (<code>bsafe_ui.exe</code>). Start with <a href="USER_GETTING_STARTED.html">Getting started</a> and the <a href="USER_CONFIGURATOR_REFERENCE.html">Agent UI map</a>. Encrypted-repo break-glass: <a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a>. The <strong>command reference below</strong> is the full <code>bsafe.exe</code> surface (including Server Core and automation). Fleet Manager is not shipped in this community repository.</p>
     <p>Screenshot automation: <code>tools/capture_bsafe_agent_screenshots.py</code> and <code>tools/README_DOC_SCREENSHOTS.md</code>.</p>
   </div>
 
@@ -309,7 +309,7 @@ bsafe.exe restore --repo E:\backups --latest --out D:\r.vhdx --recovery-escrow D
       <ul>
         <li>Registers and starts the <code>BSAFEService</code> Windows service (auto-start, LocalSystem).</li>
         <li>Adds the install folder to the <strong>system PATH</strong> so <code>bsafe.exe</code> is available from any terminal (open a new terminal session after install).</li>
-        <li>Sets environment variables (<code>BSAFE_BRAND_DOMAIN</code>, <code>BSAFE_PORTAL_URL</code>, <code>BSAFE_LICENSE_SERVER_URL</code>).</li>
+        <li>Sets <code>BSAFE_INSTALL_DIR</code> (community builds do <strong>not</strong> inject portal/brand URLs).</li>
         <li>Writes initial configuration under <code>HKLM\Software\bsafe\</code>.</li>
         <li>Creates a Start Menu shortcut to BSAFE Agent.</li>
       </ul>
@@ -317,7 +317,7 @@ bsafe.exe restore --repo E:\backups --latest --out D:\r.vhdx --recovery-escrow D
 
       <h3>Manual / development build</h3>
       <p>Build the solution in Release|x64. The agent executable is produced at <code>artifacts\native\x64\Release\bsafe.exe</code>. You can run it directly without the installer, but the service, PATH registration, and registry defaults will not be set up.</p>
-      <p>The solution also builds <code>bsafe_manager.exe</code> (management dashboard server, separate executable, optional). See <a href="DOCUMENTATION_SERVER.html">server documentation</a>.</p>
+      <p>Fleet Manager (<code>bsafe_manager.exe</code>) is not part of this community repository.</p>
 
       <h3>MSI build command</h3>
       <pre><code>dotnet build "bsafe_installer/bsafe_installer.wixproj" -c Release -p:Platform=x64</code></pre>
