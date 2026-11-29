@@ -18,7 +18,7 @@
     <SuppressValidation Condition=" '$(SuppressValidation)' == '' and '$(Configuration)' != 'Release' ">true</SuppressValidation>
     <SuppressValidation Condition=" '$(SuppressValidation)' == '' ">false</SuppressValidation>
     <BsafeWebsite Condition="'$(BsafeWebsite)' == '' and '$(BSAFE_PORTAL_URL)' != ''">$(BSAFE_PORTAL_URL)</BsafeWebsite>
-    <BsafeWebsite Condition="'$(BsafeWebsite)' == ''">https://github.com/bt4073841-ops/BSAFE</BsafeWebsite>
+    <BsafeWebsite Condition="'$(BsafeWebsite)' == ''">https://github.com/bt4073841-ops/bsafe-backup</BsafeWebsite>
     <BsafeBinDir>$(BsafeArtifactRoot)\native\x64\$(Configuration)\</BsafeBinDir>
     <BsafeExeName>bsafe.exe</BsafeExeName>
     <BsafeServiceBinDir>$(BsafeArtifactRoot)\native\x64\$(Configuration)\</BsafeServiceBinDir>

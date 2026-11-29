@@ -11,7 +11,7 @@ Test on non-critical machines. **No warranty** (see [LICENSE](LICENSE)).
 
 ## Download → install → use
 
-1. Open [Releases → latest](https://github.com/bt4073841-ops/BSAFE/releases/latest)
+1. Open [Releases → latest](https://github.com/bt4073841-ops/bsafe-backup/releases/latest)
    (or tag `v0.0.1`).
 2. Download **`bsafe_agent.msi`** (optional: verify with `SHA256SUMS.txt`).
 3. Run the MSI as administrator. Choose standalone / do not join a Manager if asked.
@@ -41,7 +41,7 @@ From the repo root you can also run `tools/Build-Bsafe.ps1`.
 
 Tagged GitHub Releases (`v0.0.1` and newer) ship `bsafe_agent.msi`. The agent
 service checks
-`https://api.github.com/repos/bt4073841-ops/BSAFE` / releases / latest by
+`https://api.github.com/repos/bt4073841-ops/bsafe-backup` / releases / latest by
 default. See `docs/developer/UPDATES_GITHUB.md`.
 
 ## License
