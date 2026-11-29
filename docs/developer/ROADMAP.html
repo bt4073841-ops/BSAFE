@@ -21,13 +21,9 @@
       <ul>
         <li>Core backup/restore/verify + repo layout consolidation.</li>
         <li>Encryption at rest (AES-256-GCM), mount/browse/get workflows, rescue/resume support.</li>
-        <li>Licensing server with portal, admin panel, OAuth (Google/Microsoft), MFA, billing (Stripe/PayPal).</li>
-        <li>Admin panel: General, Users, Licenses, Updates, Security, Backup, and Manager tabs.</li>
-        <li>Backup management: server-side folder browser (cross-platform), absolute path support, scheduled backup groundwork.</li>
-        <li>Manager connection settings (API key, URL, TLS cert ignore for dev).</li>
-        <li>Management Server with auth, TLS, admin dashboard, remote operations.</li>
         <li>Service suite: <code>bsafe_service.exe</code> (Windows service), <code>bsafe_ui.exe</code> (WPF configurator), <code>bsafe_core</code> (static library linked by CLI and service).</li>
-        <li>Local configurator app with license status indicator, dark-theme input styling, dashboard metrics.</li>
+        <li>Local configurator app, dark-theme input styling, dashboard metrics.</li>
+        <li>Community / standalone licensing: all features unlocked; no license portal in this tree.</li>
         <li>MSI agent installer WiX project <code>bsafe_installer</code>; output file <code>bsafe_agent.msi</code> (version shown in MSI file properties).</li>
         <li><strong>BSAFE Flashback</strong> (<code>bsafe_flashback.msi</code>): Explorer add-on with Agent self-service recover — probe, list previous <em>file</em> versions, restore / Save as. Folder recover not shipped yet.</li>
         <li><strong>BSAFE LiveGuard</strong> (<code>bsafe_liveguard.msi</code>): Explorer add-on for short-lived local crash copies (autosave watcher + optional NTFS ADS). Not repo CDP; see <a href="LIVEGUARD_PLAN.md">LIVEGUARD_PLAN.md</a>.</li>
@@ -40,7 +36,7 @@
       <h2>In progress</h2>
       <ul>
         <li>Different Hardware Restore (DHR): inject boot-critical storage drivers so restored images boot on dissimilar hardware. Uses DISM offline injection with bundled and user-supplied driver INFs.</li>
-        <li>Scheduled backup automation (server-side cron/timer).</li>
+        <li>Scheduled backup automation.</li>
         <li>Direct extraction of MVP service verbs to typed <code>bsafe_core</code> calls (reducing <code>run_cli</code> reliance).</li>
         <li>Updater telemetry event coverage expansion.</li>
       </ul>
