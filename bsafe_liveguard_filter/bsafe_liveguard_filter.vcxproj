@@ -35,10 +35,24 @@
     <VCProjectVersion Condition="Exists('$(_WdkToolsetV180)') AND !Exists('$(_WdkToolsetV170)')">18.0</VCProjectVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <!--
+    Require both the WDK MSBuild toolset AND km headers (fltKernel.h).
+    GitHub-hosted windows-latest often ships WindowsKernelModeDriver10.0
+    Toolset.props via VS, but not the Windows Driver Kit Include\...\km
+    tree. Treating toolset-only as "have WDK" caused C1083 on fltKernel.h
+    and failed the whole solution. Without km headers we build as Utility
+    (no .sys); agent MSI DetectLiveGuardSys then omits the minifilter and
+    LiveGuard falls back to RDCW. Install the full WDK locally to produce
+    bsafe_liveguard.sys.
+  -->
   <PropertyGroup>
     <_WdkToolsetProps>$(VCTargetsPath)\Platforms\$(Platform)\PlatformToolsets\WindowsKernelModeDriver10.0\Toolset.props</_WdkToolsetProps>
+    <_FltKernelHeader>$(WindowsSdkDir)Include\$(WindowsTargetPlatformVersion)\km\fltKernel.h</_FltKernelHeader>
+    <_FltKernelHeaderX86>C:\Program Files (x86)\Windows Kits\10\Include\$(WindowsTargetPlatformVersion)\km\fltKernel.h</_FltKernelHeaderX86>
+    <_HaveFltKernel>false</_HaveFltKernel>
+    <_HaveFltKernel Condition="Exists('$(_FltKernelHeader)') OR Exists('$(_FltKernelHeaderX86)')">true</_HaveFltKernel>
     <_HaveWdk>false</_HaveWdk>
-    <_HaveWdk Condition="Exists('$(_WdkToolsetProps)')">true</_HaveWdk>
+    <_HaveWdk Condition="Exists('$(_WdkToolsetProps)') AND '$(_HaveFltKernel)'=='true'">true</_HaveWdk>
   </PropertyGroup>
   <PropertyGroup Condition="'$(_HaveWdk)'=='true'" Label="Configuration">
     <ConfigurationType>Driver</ConfigurationType>
@@ -87,6 +101,6 @@
     <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(BsafeArtifactRoot)\native\$(Platform)\$(Configuration)\bsafe_liveguard.sys" SkipUnchangedFiles="true" />
   </Target>
   <Target Name="WarnNoWdk" BeforeTargets="Build" Condition="'$(_HaveWdk)'!='true'">
-    <Message Text="Skipping bsafe_liveguard.sys (Windows Driver Kit / WindowsKernelModeDriver10.0 is not installed)." Importance="high" />
+    <Message Text="Skipping bsafe_liveguard.sys (need WindowsKernelModeDriver10.0 toolset AND Include\$(WindowsTargetPlatformVersion)\km\fltKernel.h). GitHub-hosted CI typically lacks the WDK km headers; agent MSI omits the driver and LiveGuard uses RDCW." Importance="high" />
   </Target>
 </Project>

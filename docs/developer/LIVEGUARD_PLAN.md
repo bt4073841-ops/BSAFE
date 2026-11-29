@@ -309,9 +309,12 @@ Self-service UI: `bsafe_liveguard.exe` under Program Files (exact verb allowlist
   fallback (and for delete/rename retarget) when the driver is not loaded or
   not signed.
 - Building the `.sys` requires the Windows Driver Kit
-  (`WindowsKernelModeDriver10.0`). Without it the filter project is a no-op
-  and the agent MSI omits the driver. Loading an unsigned `.sys` needs test
-  signing.
+  (`WindowsKernelModeDriver10.0` **and** `Include\...\km\fltKernel.h`).
+  Toolset props alone are not enough (GitHub-hosted VS images often have
+  the toolset stubs without km headers). Without both, the filter project
+  is a Utility no-op and the agent MSI omits the driver; LiveGuard keeps
+  RDCW. Loading an unsigned `.sys` needs test signing. Default CI does
+  not install the full WDK.
 
 ### Phase 3 — UX polish
 
