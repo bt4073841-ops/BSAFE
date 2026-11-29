@@ -39,7 +39,7 @@ jobs:
       # Audit W10.7 / 3.7 P2: pin actions to commit SHAs (SOC2 / supply
       # chain). Tag comments are advisory; Dependabot bumps the SHA and
       # updates the comment in lockstep.
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9  # v4
         with:
           dotnet-version: '8.0.x'
