@@ -184,8 +184,24 @@ static const std::string kEmbeddedLoginJs =
     }
   }
 
+  async function prefillDefaultsIfNeeded() {
+    try {
+      const r = await fetch('/auth/login-defaults');
+      if (!r.ok) return;
+      const j = await r.json();
+      if (!j || !j.prefill) return;
+      const u = $('user');
+      const p = $('pass');
+      if (u && !u.value) u.value = j.username || 'admin';
+      if (p && !p.value) p.value = j.password || 'admin';
+    } catch (e) {
+      /* offline / first paint — ignore */
+    }
+  }
+
   initPwToggles();
   bindUi();
+  prefillDefaultsIfNeeded();
 })();
 )_BE0_");
 

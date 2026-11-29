@@ -47,18 +47,25 @@ if (-not $signtool) { throw 'signtool.exe not found. Install the Windows SDK.' }
 # Build-machine cert (CurrentUser\My so CI/dev builds do not require elevation).
 # Prefer an already-exportable cert; older machines may have a non-exportable
 # subject match that breaks Export-PfxCertificate.
+# GitHub-hosted runners sometimes start PowerShell without the Cert: PSDrive
+# until PKI is imported (New-SelfSignedCertificate then fails with
+# "Cannot find drive. A drive with the name 'Cert' does not exist.").
+Import-Module PKI -ErrorAction Stop
+if (-not (Get-PSDrive -Name Cert -ErrorAction SilentlyContinue)) {
+    throw "Cert: PSDrive is unavailable after Import-Module PKI. Cannot create/sign sparse MSIX."
+}
 $certStore = 'Cert:\CurrentUser\My'
 function Test-CertPfxExportable([System.Security.Cryptography.X509Certificates.X509Certificate2]$Candidate) {
-    $probe = Join-Path $env:TEMP ('bsafe-lg-probe-' + [guid]::NewGuid().ToString('N') + '.pfx')
-    $probePass = ConvertTo-SecureString -String ('probe-' + [guid]::NewGuid().ToString('N') + 'Aa1!') -Force -AsPlainText
-    try {
-        Export-PfxCertificate -Cert $Candidate -FilePath $probe -Password $probePass | Out-Null
-        return $true
-    } catch {
-        return $false
-    } finally {
-        Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
-    }
+  $probe = Join-Path $env:TEMP ('bsafe-lg-probe-' + [guid]::NewGuid().ToString('N') + '.pfx')
+  $probePass = ConvertTo-SecureString -String ('probe-' + [guid]::NewGuid().ToString('N') + 'Aa1!') -Force -AsPlainText
+  try {
+    Export-PfxCertificate -Cert $Candidate -FilePath $probe -Password $probePass | Out-Null
+    return $true
+  } catch {
+    return $false
+  } finally {
+    Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+  }
 }
 $cert = Get-ChildItem $certStore -ErrorAction SilentlyContinue |
     Where-Object { $_.Subject -eq $subject -and $_.HasPrivateKey } |
