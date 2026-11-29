@@ -65,8 +65,8 @@
     <PropertyGroup>
       <_InstallerSolutionDir Condition="'$(SolutionDir)' != ''">$(SolutionDir)</_InstallerSolutionDir>
       <_InstallerSolutionDir Condition="'$(_InstallerSolutionDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\'))\</_InstallerSolutionDir>
-      <_NativeMsBuild Condition="'$(MSBuildBinPath)' != ''">$(MSBuildBinPath)MSBuild.exe</_NativeMsBuild>
-      <_NativeMsBuild Condition="'$(_NativeMsBuild)' == ''">$(MSBuildToolsPath)MSBuild.exe</_NativeMsBuild>
+      <_NativeMsBuild Condition="'$(MSBuildBinPath)' != ''">$([System.IO.Path]::Combine('$(MSBuildBinPath)', 'MSBuild.exe'))</_NativeMsBuild>
+      <_NativeMsBuild Condition="'$(_NativeMsBuild)' == ''">$([System.IO.Path]::Combine('$(MSBuildToolsPath)', 'MSBuild.exe'))</_NativeMsBuild>
     </PropertyGroup>
     <Exec Condition="'$(_NativeMsBuild)' != ''" Command="&quot;$(_NativeMsBuild)&quot; &quot;$(MSBuildThisFileDirectory)..\bsafe\bsafe.vcxproj&quot; /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=$(_InstallerSolutionDir) /p:SkipAutoMsi=true /t:Build /v:minimal" />
     <Exec Condition="'$(_NativeMsBuild)' != ''" Command="&quot;$(_NativeMsBuild)&quot; &quot;$(MSBuildThisFileDirectory)..\bsafe_service\bsafe_service.vcxproj&quot; /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=$(_InstallerSolutionDir) /p:SkipAutoMsi=true /t:Build /v:minimal" />
@@ -80,8 +80,8 @@
     <PropertyGroup>
       <_InstallerSolutionDir Condition="'$(SolutionDir)' != ''">$(SolutionDir)</_InstallerSolutionDir>
       <_InstallerSolutionDir Condition="'$(_InstallerSolutionDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\'))\</_InstallerSolutionDir>
-      <_NativeMsBuild Condition="'$(MSBuildBinPath)' != ''">$(MSBuildBinPath)MSBuild.exe</_NativeMsBuild>
-      <_NativeMsBuild Condition="'$(_NativeMsBuild)' == ''">$(MSBuildToolsPath)MSBuild.exe</_NativeMsBuild>
+      <_NativeMsBuild Condition="'$(MSBuildBinPath)' != ''">$([System.IO.Path]::Combine('$(MSBuildBinPath)', 'MSBuild.exe'))</_NativeMsBuild>
+      <_NativeMsBuild Condition="'$(_NativeMsBuild)' == ''">$([System.IO.Path]::Combine('$(MSBuildToolsPath)', 'MSBuild.exe'))</_NativeMsBuild>
     </PropertyGroup>
     <Exec Condition="'$(_NativeMsBuild)' != ''" Command="&quot;$(_NativeMsBuild)&quot; &quot;$(MSBuildThisFileDirectory)..\bsafe_liveguard_filter\bsafe_liveguard_filter.vcxproj&quot; /p:Configuration=$(Configuration) /p:Platform=x64 /p:SolutionDir=$(_InstallerSolutionDir) /t:Build /v:minimal" />
   </Target>
