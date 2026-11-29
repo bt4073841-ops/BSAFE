@@ -4,8 +4,7 @@ Windows backup and recovery: CLI agent, local Windows service, WPF UI, fleet
 Manager, WinPE and Linux recovery tooling, plus optional LiveGuard / Flashback
 components.
 
-MIT-licensed open source. There is **no shop**, **no paid licensing portal**,
-and **no license key** required.
+MIT-licensed open source.
 
 ## Important
 
@@ -52,11 +51,6 @@ Direct downloads (once attached to a release):
 Source under `recovery-linux/` (needs Linux `live-build`). A prebuilt ISO is
 not always attached to every GitHub Release. See `recovery-linux/README.md`.
 
-### Not in this repository
-
-| Piece | Why |
-|-------|-----|
-| Shop / paid licensing portal | Commercial SaaS; not part of this product tree. |
 
 ## Documentation
 
