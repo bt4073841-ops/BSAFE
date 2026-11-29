@@ -119,12 +119,27 @@ jobs:
       - name: Restore (solution)
         run: msbuild BSAFE.sln /t:Restore /p:Configuration=Release /p:Platform=x64 /p:BsafeVersion=${{ steps.ver.outputs.wix_version }} /v:minimal
 
-      - name: Build solution (Release x64)
-        run: msbuild BSAFE.sln /m /p:Configuration=Release /p:Platform=x64 /p:BsafeVersion=${{ steps.ver.outputs.wix_version }} /v:minimal
-
+      # PE Builder MSI stages prebuilt recovery via StagePeBuilderBundleCopyOnly.
+      # Build Recovery + recovery UI publish before the solution so that MSI can assemble.
       - name: Build Recovery flavor of bsafe.exe
         shell: cmd
         run: msbuild bsafe\bsafe.vcxproj /m /p:Configuration=Recovery /p:Platform=x64 /p:SolutionDir=%GITHUB_WORKSPACE%\ /p:BsafeVersion=${{ steps.ver.outputs.wix_version }} /v:minimal
+
+      - name: Stage recovery UI for PE Builder MSI
+        shell: pwsh
+        run: |
+          $recPub = Join-Path $env:GITHUB_WORKSPACE 'artifacts\staging\pe-builder-recovery-publish'
+          New-Item -ItemType Directory -Force -Path $recPub | Out-Null
+          dotnet publish 'bsafe_ui\bsafe_ui.csproj' -c Release -r win-x64 --self-contained true -o $recPub -v minimal
+          if ($LASTEXITCODE -ne 0) { throw 'recovery UI publish failed' }
+          Move-Item (Join-Path $recPub 'bsafe_ui.exe') (Join-Path $recPub 'bsafe_recovery_ui.exe') -Force
+          $pdb = Join-Path $recPub 'bsafe_ui.pdb'
+          if (Test-Path $pdb) { Move-Item $pdb (Join-Path $recPub 'bsafe_recovery_ui.pdb') -Force }
+          Copy-Item 'artifacts\native\x64\Recovery\bsafe_recovery.exe' $recPub -Force
+          Copy-Item 'bsafe_ui\RecoveryMedia\*.cmd','bsafe_ui\RecoveryMedia\*.vbs' $recPub -Force -ErrorAction SilentlyContinue
+
+      - name: Build solution (Release x64)
+        run: msbuild BSAFE.sln /m /p:Configuration=Release /p:Platform=x64 /p:BsafeVersion=${{ steps.ver.outputs.wix_version }} /v:minimal
 
       - name: Decide signing policy
         id: sign
@@ -164,7 +179,9 @@ jobs:
             'artifacts\native\x64\Release\bsafe_service.exe',
             'artifacts\native\x64\Recovery\bsafe_recovery.exe',
             'artifacts\installers\bsafe_agent\Release\en-us\bsafe_agent.msi',
-            'artifacts\installers\bsafe_pe_builder\Release\bsafe_pe_builder.msi'
+            'artifacts\installers\bsafe_pe_builder\Release\bsafe_pe_builder.msi',
+            'artifacts\installers\bsafe_flashback\Release\bsafe_flashback.msi',
+            'artifacts\installers\bsafe_liveguard\Release\bsafe_liveguard.msi'
           )
           foreach ($t in $targets) {
             if (-not (Test-Path $t)) {
@@ -187,16 +204,19 @@ jobs:
           $artifacts = @(
             'artifacts\installers\bsafe_agent\Release\en-us\bsafe_agent.msi',
             'artifacts\installers\bsafe_pe_builder\Release\bsafe_pe_builder.msi',
+            'artifacts\installers\bsafe_flashback\Release\bsafe_flashback.msi',
+            'artifacts\installers\bsafe_liveguard\Release\bsafe_liveguard.msi',
             'artifacts\native\x64\Release\bsafe.exe',
             'artifacts\native\x64\Release\bsafe_service.exe',
             'artifacts\native\x64\Recovery\bsafe_recovery.exe'
           ) | Where-Object { Test-Path $_ }
           $hash = foreach ($f in $artifacts) {
-            $h = (Get-FileHash -Algorithm SHA256 $f).Hash
-            "$h  $((Resolve-Path $f).Path)"
-            Copy-Item $f $stage
+            $h = (Get-FileHash -Algorithm SHA256 $f).Hash.ToLowerInvariant()
+            $name = [IO.Path]::GetFileName($f)
+            Copy-Item $f (Join-Path $stage $name) -Force
+            "$h  $name"
           }
-          $hash | Set-Content (Join-Path $stage 'SHA256SUMS.txt')
+          $hash | Set-Content (Join-Path $stage 'SHA256SUMS.txt') -Encoding utf8
           Write-Host "SHA256SUMS:"
           Get-Content (Join-Path $stage 'SHA256SUMS.txt')
 

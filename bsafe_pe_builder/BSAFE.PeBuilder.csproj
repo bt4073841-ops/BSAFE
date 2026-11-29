@@ -4,8 +4,8 @@
   </ItemGroup>
   <!-- Resource: in-assembly pack URI (single-file). Content: loose Assets\ next to exe (dev / non-bundled). -->
   <ItemGroup>
-    <Resource Include="..\bsafe_manager\static\images\banner-main.png" Link="Assets\banner-main.png" />
-    <Content Include="..\bsafe_manager\static\images\banner-main.png" Link="Assets\banner-main.png">
+    <Resource Include="..\bsafe_ui\Assets\banner-main.png" Link="Assets\banner-main.png" />
+    <Content Include="..\bsafe_ui\Assets\banner-main.png" Link="Assets\banner-main.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
