@@ -3,9 +3,7 @@
 Windows backup and recovery: CLI agent, local Windows service, WPF UI, WinPE
 and Linux recovery tooling, plus optional LiveGuard / Flashback components.
 
-This is the **community / standalone** tree. There is **no license server**,
-**no shop portal**, and **no fleet Manager** product in this repository.
-
+This is the **community / standalone** tree. 
 ## Important
 
 This is backup software. Bad restores or wrong target disks can destroy data.
