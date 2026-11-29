@@ -4,7 +4,7 @@ Community builds check GitHub Releases for newer agent MSIs.
 
 ## Default feed
 
-- API: `https://api.github.com/repos/bt4073841-ops/BSAFE/releases/latest`
+- API: `https://api.github.com/repos/bt4073841-ops/bsafe-backup/releases/latest`
 - Expected asset name: `bsafe_agent.msi`
 - Optional companion hash file in the same release (`SHA256SUMS.txt`)
 

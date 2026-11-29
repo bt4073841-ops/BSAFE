@@ -2966,7 +2966,7 @@ static UpdateServerConfig resolve_update_server_config() {
   std::string updateUrl = trim_copy(get_registry_string(
       HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"UpdateServerUrl", ""));
   if (updateUrl.empty())
-    updateUrl = "https://api.github.com/repos/bt4073841-ops/BSAFE";
+    updateUrl = "https://api.github.com/repos/bt4073841-ops/bsafe-backup";
   return config_for_update_server_url(updateUrl);
 }
 

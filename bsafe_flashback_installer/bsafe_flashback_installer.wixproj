@@ -8,7 +8,7 @@
     <SuppressIces>ICE61;ICE03</SuppressIces>
     <SuppressValidation Condition=" '$(SuppressValidation)' == '' and '$(Configuration)' != 'Release' ">true</SuppressValidation>
     <SuppressValidation Condition=" '$(SuppressValidation)' == '' ">false</SuppressValidation>
-    <BsafeWebsite Condition="'$(BsafeWebsite)' == ''">https://github.com/bt4073841-ops/BSAFE</BsafeWebsite>
+    <BsafeWebsite Condition="'$(BsafeWebsite)' == ''">https://github.com/bt4073841-ops/bsafe-backup</BsafeWebsite>
     <BsafeFlashbackPublishDir>$(BsafeArtifactRoot)\bin\bsafe_flashback\x64\$(Configuration)\net8.0-windows\win-x64\</BsafeFlashbackPublishDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Recovery|x64' Or '$(Configuration)|$(Platform)'=='Recovery|ARM64'">

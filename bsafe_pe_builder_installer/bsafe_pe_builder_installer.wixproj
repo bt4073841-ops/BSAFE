@@ -9,7 +9,7 @@
     <!-- ICE validation policy: see bsafe_installer.wixproj (audit W3.13). -->
     <SuppressValidation Condition=" '$(SuppressValidation)' == '' and '$(Configuration)' != 'Release' ">true</SuppressValidation>
     <SuppressValidation Condition=" '$(SuppressValidation)' == '' ">false</SuppressValidation>
-    <BsafeWebsite Condition="'$(BsafeWebsite)' == ''">https://github.com/bt4073841-ops/BSAFE</BsafeWebsite>
+    <BsafeWebsite Condition="'$(BsafeWebsite)' == ''">https://github.com/bt4073841-ops/bsafe-backup</BsafeWebsite>
     <!-- PE Builder MSI: publish only the WPF app here; StagePeBuilderBundle copies pre-built recovery + tools (no MSBuild/dotnet inside stage script). -->
     <_PeBuilderPublishConfig Condition="'$(Configuration)' == 'Recovery'">Release</_PeBuilderPublishConfig>
     <_PeBuilderPublishConfig Condition="'$(_PeBuilderPublishConfig)' == ''">$(Configuration)</_PeBuilderPublishConfig>
