@@ -16,12 +16,5 @@
     },
     "zlib"
   ],
-  "builtin-baseline": "256acc64012b23a13041d8705805e1f23b43a024",
-  "vcpkg-configuration": {
-    "default-registry": {
-      "kind": "git",
-      "repository": "https://github.com/microsoft/vcpkg",
-      "baseline": "256acc64012b23a13041d8705805e1f23b43a024"
-    }
-  }
+  "builtin-baseline": "256acc64012b23a13041d8705805e1f23b43a024"
 }

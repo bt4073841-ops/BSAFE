@@ -1,10 +1,28 @@
 # Full Windows product build (native + managed + WiX) and integrity tests.
 # Complements path-filtered jobs (build-integrity, licensing-php, linux-recovery-cli).
+#
+# paths-ignore: docs/markdown-only pushes (identity scrubs, README edits) were
+# firing a full Windows build on every push and emailing failure noise while
+# vcpkg/manifest CI was broken. Code/project/workflow changes still run.
 name: Windows MSBuild
 
 on:
   push:
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - '**.html'
+      - 'LICENSE'
+      - '.gitignore'
+      - '.gitattributes'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - '**.html'
+      - 'LICENSE'
+      - '.gitignore'
+      - '.gitattributes'
 
 concurrency:
   group: windows-msbuild-${{ github.workflow }}-${{ github.ref }}
@@ -73,11 +91,26 @@ jobs:
         if: hashFiles('vcpkg.json') != ''
         shell: pwsh
         run: |
-          if (-not (Test-Path "$env:USERPROFILE\vcpkg")) {
-            git clone --depth 1 https://github.com/microsoft/vcpkg.git "$env:USERPROFILE\vcpkg"
+          # Check out the exact builtin-baseline commit so ports/versions live
+          # locally. A tip-of-tree --depth 1 clone lacks the baseline; a
+          # --filter=blob:none clone then fails when promisor fetches flake.
+          $vcpkgRoot = Join-Path $env:USERPROFILE 'vcpkg'
+          $manifestPath = Join-Path $env:GITHUB_WORKSPACE 'vcpkg.json'
+          $baseline = $null
+          if (Test-Path $manifestPath) {
+            $baseline = (Get-Content $manifestPath -Raw | ConvertFrom-Json).'builtin-baseline'
           }
-          & "$env:USERPROFILE\vcpkg\bootstrap-vcpkg.bat" -disableMetrics
-          "VCPKG_ROOT=$env:USERPROFILE\vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if (-not $baseline) { throw "vcpkg.json is missing builtin-baseline." }
+          if (-not (Test-Path $vcpkgRoot)) {
+            New-Item -ItemType Directory -Path $vcpkgRoot | Out-Null
+            git -C $vcpkgRoot init
+            git -C $vcpkgRoot remote add origin https://github.com/microsoft/vcpkg.git
+          }
+          git -C $vcpkgRoot fetch --depth 1 origin $baseline
+          if ($LASTEXITCODE -ne 0) { throw "Failed to fetch vcpkg baseline $baseline" }
+          git -C $vcpkgRoot checkout --force FETCH_HEAD
+          & "$vcpkgRoot\bootstrap-vcpkg.bat" -disableMetrics
+          "VCPKG_ROOT=$vcpkgRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           "VCPKG_BINARY_SOURCES=clear;files,${{ github.workspace }}\vcpkg-cache,readwrite" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Cache vcpkg packages
