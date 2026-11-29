@@ -92,18 +92,12 @@
         <li><strong>Recovery kit and offline escrow:</strong> short explanation, path <code>%ProgramData%\BSAFE\Agent\Escrow</code>, status lines for the default backup repo / encryption / stored repo passphrase, buttons <strong>Export recovery kit</strong>, <strong>Create escrow file</strong>, <strong>Open escrow folder</strong>. Requires an active license for export and escrow create. Escrow create is enabled only when the repo is encrypted at rest and this agent has a stored repo passphrase. Details: <a href="USER_RECOVERY_KIT_AND_ESCROW.html">Recovery kit and escrow</a>.</li>
       </ol>
       <p>The Agent MSI setup wizard shows the same Manager URL, connection key, and TLS skip option on the management step for both new installs and upgrades (when you choose Upgrade).</p>
-      <figure class="doc-screenshot">
-        <img src="images/agent-manage-tab.png" alt="BSAFE Agent Manage section" loading="lazy">
-        <figcaption><strong>Manage</strong>: primary controls are Manager URL and Connection Key; recovery kit and escrow appear on the same tab below (layout may vary by version).</figcaption>
-      </figure>
+      <p class="detail">Screenshot omitted from community docs (Manage often shows private Manager URLs).</p>
 
       <h2>License (licensing server)</h2>
       <p>Section title: <strong>License</strong>. Fields: <strong>License server URL</strong>, <strong>License Key</strong> (format <code>BSAFE-...</code>), <strong>Do not verify cert</strong> (shown only when <code>HKLM\SOFTWARE\bsafe\Config</code> <code>ShowLicenseDontVerifyCert</code> is non-zero; restart the app after changing). Buttons: <strong>Activate</strong>, <strong>Refresh</strong>, <strong>Status</strong>, <strong>Clear Cache</strong>.</p>
       <p>Manager Connection Keys are <strong>not</strong> entered on this screen; use <strong>Manage</strong>.</p>
-      <figure class="doc-screenshot">
-        <img src="images/agent-license-tab.png" alt="BSAFE Agent License section" loading="lazy">
-        <figcaption><strong>License</strong>: server URL and key.</figcaption>
-      </figure>
+      <p class="detail">Screenshot omitted from community docs (License often shows private or commercial server URLs).</p>
 
       <h2>Logs</h2>
       <p>Section title: <strong>Logs</strong>. Buttons: <strong>Status</strong> (runs a service status check and appends output), <strong>Clear</strong> (clears the log view). Large scrollable text area shows timestamped lines.</p>
@@ -113,11 +107,8 @@
       </figure>
 
       <h2>About</h2>
-      <p>Version text, <strong>Check for updates</strong>, optional <strong>Update now</strong>, support links, <strong>Open Portal</strong>.</p>
-      <figure class="doc-screenshot">
-        <img src="images/agent-about-tab.png" alt="BSAFE Agent About section" loading="lazy">
-        <figcaption><strong>About</strong>.</figcaption>
-      </figure>
+      <p>Version text, <strong>Check for updates</strong>, optional <strong>Update now</strong>, and project support links (for example the GitHub repository).</p>
+      <p class="detail">Screenshot omitted from community docs (About can show commercial site links).</p>
 
       <h2>Windows service name</h2>
       <p>The installed service is <strong>BSAFEService</strong>. You can also start or stop it from <strong>services.msc</strong> or an elevated command prompt (<code>sc query BSAFEService</code>).</p>

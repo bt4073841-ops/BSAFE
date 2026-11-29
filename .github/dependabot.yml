@@ -4,9 +4,9 @@
 #   * The .NET (NuGet) graph reachable from BSAFE.sln. With central
 #     package management (Directory.Packages.props, audit W10.6) every
 #     bump touches one file, so PRs are small and easy to review.
-#   * The licensing-php Composer graph. Stripe SDK + helper libs ship
-#     into production at https://www.bsafesoft.com and are the highest-
-#     impact dependency surface we run.
+#   * The licensing-php Composer graph. Stripe SDK + helper libs are
+#     the highest-impact dependency surface for self-hosted portal
+#     deployments.
 #   * GitHub Actions workflows. We rely on action SHAs being current
 #     for the security posture documented in PENTEST_REPORT.md; weekly
 #     bumps prevent silent drift behind upstream patches.
