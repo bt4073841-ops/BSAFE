@@ -148,9 +148,10 @@ jobs:
       # still produce the driver.
       #
       # LiveGuard sparse MSIX (BuildSparseMsix.ps1): publisher cert is
-      # minted via .NET CertificateRequest when Cert: PSDrive is missing
-      # (common on GHA after Import-Module PKI). Still produces a signed
-      # MSIX + CER for the LiveGuard MSI — no WDK and no store required.
+      # always minted via .NET CertificateRequest + file export. Avoids
+      # Cert: PSDrive, PKI, and Microsoft.PowerShell.Security (ConvertTo-
+      # SecureString), which often fail under `powershell -NoProfile` on
+      # GHA. Still produces a signed MSIX + CER — no WDK required.
       - name: MSBuild (Recovery x64, WinPE bsafe_recovery.exe)
         shell: cmd
         run: msbuild bsafe\bsafe.vcxproj /m /p:Configuration=Recovery /p:Platform=x64 /p:SolutionDir=%GITHUB_WORKSPACE%\ /v:minimal

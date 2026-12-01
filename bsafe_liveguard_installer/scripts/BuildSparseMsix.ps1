@@ -44,38 +44,15 @@ $signtool = Find-SdkTool 'signtool.exe'
 if (-not $makeappx) { throw 'makeappx.exe not found. Install the Windows SDK.' }
 if (-not $signtool) { throw 'signtool.exe not found. Install the Windows SDK.' }
 
+# Build-machine publisher material for sparse MSIX + shell DLL.
+# Do NOT use ConvertTo-SecureString / Export-PfxCertificate / Cert: PSDrive:
+# GitHub-hosted Windows runners often fail to autoload
+# Microsoft.PowerShell.Security or PKI under `powershell -NoProfile`, and
+# Cert: may be missing even after Import-Module PKI. Mint via .NET
+# CertificateRequest and export PFX/CER with a plain string password that
+# signtool consumes directly.
 $pfxPassPlain = [guid]::NewGuid().ToString('N') + 'Aa1!'
-$pfxPass = ConvertTo-SecureString -String $pfxPassPlain -Force -AsPlainText
 $pfx = Join-Path $env:TEMP ('bsafe-lg-publisher-' + [guid]::NewGuid().ToString('N') + '.pfx')
-
-# Build-machine code-signing material for sparse MSIX + shell DLL.
-# Prefer reusing an exportable CurrentUser\My cert when the Cert: PSDrive
-# works. GitHub-hosted runners often have Import-Module PKI succeed while
-# Cert: stays unavailable; New-SelfSignedCertificate then fails. In that
-# case (or when no reusable cert exists) mint via .NET CertificateRequest
-# and export PFX/CER with no certificate store dependency.
-function Test-CertPfxExportable([System.Security.Cryptography.X509Certificates.X509Certificate2]$Candidate) {
-    $probe = Join-Path $env:TEMP ('bsafe-lg-probe-' + [guid]::NewGuid().ToString('N') + '.pfx')
-    $probePass = ConvertTo-SecureString -String ('probe-' + [guid]::NewGuid().ToString('N') + 'Aa1!') -Force -AsPlainText
-    try {
-        Export-PfxCertificate -Cert $Candidate -FilePath $probe -Password $probePass | Out-Null
-        return $true
-    } catch {
-        return $false
-    } finally {
-        Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
-    }
-}
-
-function Export-ExistingPublisherArtifacts(
-    [System.Security.Cryptography.X509Certificates.X509Certificate2]$Cert,
-    [string]$PfxPath,
-    [securestring]$PfxPassword,
-    [string]$CerPath
-) {
-    Export-PfxCertificate -Cert $Cert -FilePath $PfxPath -Password $PfxPassword | Out-Null
-    Export-Certificate -Cert $Cert -FilePath $CerPath -Type CERT | Out-Null
-}
 
 function New-PublisherArtifactsViaDotNet(
     [string]$SubjectName,
@@ -83,10 +60,8 @@ function New-PublisherArtifactsViaDotNet(
     [string]$PfxPasswordPlain,
     [string]$CerPath
 ) {
-    # CertificateRequest needs .NET Framework 4.7.2+ / .NET Core 2.0+.
+    # CertificateRequest: .NET Framework 4.7.2+ / .NET Core 2.0+.
     # Windows PowerShell 5.1 on GHA windows-latest satisfies this.
-    # Avoid Cert:\ / New-SelfSignedCertificate entirely so CI works when the
-    # Certificate PSDrive is missing after Import-Module PKI.
     $rsa = [System.Security.Cryptography.RSA]::Create(2048)
     try {
         $req = New-Object System.Security.Cryptography.X509Certificates.CertificateRequest(
@@ -133,54 +108,8 @@ function New-PublisherArtifactsViaDotNet(
     }
 }
 
-$usedStoreCert = $false
-Import-Module PKI -ErrorAction SilentlyContinue | Out-Null
-$certDrive = Get-PSDrive -Name Cert -ErrorAction SilentlyContinue
-if (-not $certDrive) {
-    # Some hosts need an explicit remount after PKI import.
-    try {
-        New-PSDrive -Name Cert -PSProvider Certificate -Root '\' -ErrorAction Stop | Out-Null
-        $certDrive = Get-PSDrive -Name Cert -ErrorAction SilentlyContinue
-    } catch {
-        $certDrive = $null
-    }
-}
-
-if ($certDrive) {
-    $certStore = 'Cert:\CurrentUser\My'
-    $cert = Get-ChildItem $certStore -ErrorAction SilentlyContinue |
-        Where-Object { $_.Subject -eq $subject -and $_.HasPrivateKey } |
-        Sort-Object NotBefore -Descending |
-        Where-Object { Test-CertPfxExportable $_ } |
-        Select-Object -First 1
-    if ($cert) {
-        Write-Output "Reusing exportable publisher cert from $certStore"
-        Export-ExistingPublisherArtifacts -Cert $cert -PfxPath $pfx -PfxPassword $pfxPass -CerPath $cer
-        $usedStoreCert = $true
-    } else {
-        try {
-            Write-Output "Creating build-time publisher cert in $certStore"
-            $cert = New-SelfSignedCertificate `
-                -Type CodeSigningCert `
-                -Subject $subject `
-                -CertStoreLocation $certStore `
-                -HashAlgorithm SHA256 `
-                -KeyExportPolicy Exportable `
-                -NotAfter (Get-Date).AddYears(10)
-            Export-ExistingPublisherArtifacts -Cert $cert -PfxPath $pfx -PfxPassword $pfxPass -CerPath $cer
-            $usedStoreCert = $true
-        } catch {
-            Write-Warning ("Store-based publisher cert failed ({0}); falling back to .NET CertificateRequest." -f $_.Exception.Message)
-        }
-    }
-} else {
-    Write-Output 'Cert: PSDrive unavailable; minting publisher cert via .NET CertificateRequest (no store).'
-}
-
-if (-not $usedStoreCert) {
-    Write-Output "Creating build-time publisher cert via CertificateRequest: $subject"
-    New-PublisherArtifactsViaDotNet -SubjectName $subject -PfxPath $pfx -PfxPasswordPlain $pfxPassPlain -CerPath $cer
-}
+Write-Output "Creating build-time publisher cert via CertificateRequest: $subject"
+New-PublisherArtifactsViaDotNet -SubjectName $subject -PfxPath $pfx -PfxPasswordPlain $pfxPassPlain -CerPath $cer
 
 if (-not (Test-Path -LiteralPath $pfx)) { throw "Publisher PFX was not created at $pfx" }
 if (-not (Test-Path -LiteralPath $cer)) { throw "Publisher CER was not created at $cer" }
