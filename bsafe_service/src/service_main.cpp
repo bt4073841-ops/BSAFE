@@ -827,13 +827,14 @@ static bool parse_registry_bool(const std::string& v, bool fallback) {
 // -----------------------------------------------------------------------------
 // Filesystem browse policy
 //
-// browse_filesystem and find_bsafe_bst are reachable from the manager (over
-// HTTPS) via the IPC relay and therefore from any operator who can authenticate
-// to the manager. Without restriction the service (running as LocalSystem)
-// will happily list any path it can read, which is an enterprise-grade data
-// exposure surface. We default to "fixed local drives only", with explicit
-// denylist for system-protected directories. Operators can opt back into the
-// previous "anywhere" behaviour with a registry flag.
+// browse_filesystem, find_bsafe_bst, and create_directory are reachable from
+// the manager (over HTTPS) via the IPC relay and therefore from any operator
+// who can authenticate to the manager. Without restriction the service
+// (running as LocalSystem) will happily list or mkdir under any path it can
+// reach, which is an enterprise-grade data exposure / tamper surface. We
+// default to "fixed local drives only", with explicit denylist for
+// system-protected directories. Operators can opt back into the previous
+// "anywhere" behaviour with a registry flag.
 //
 // Registry: HKLM\SOFTWARE\bsafe\Service
 //   BrowseFilesystemPolicy   REG_SZ    "restricted" (default) | "permissive" | "disabled"
@@ -7310,6 +7311,23 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req, HANDLE pip
     if (!fs::is_directory(parent, ec)) return make_result(false, "not a directory", "", 2, "error.path.not_directory");
     parent = fs::canonical(parent, ec);
     if (ec) return make_result(false, "cannot resolve path", "", 2, "error.path.resolve_failed");
+    {
+      // Same BrowseFilesystemPolicy as browse_filesystem / find_bsafe_bst so a
+      // manager operator cannot mkdir under sensitive trees they cannot list.
+      BrowsePolicy mkdirPol = load_browse_policy();
+      if (mkdirPol == BrowsePolicy::Disabled) {
+        browse_audit_deny("create_directory", narrow_utf8(parent.wstring()), "policy_disabled");
+        return make_result(false, "filesystem browse is disabled by policy", "", 2,
+                           "error.browse.disabled");
+      }
+      std::string reason;
+      if (!browse_path_is_allowed(parent.wstring(), mkdirPol, &reason)) {
+        browse_audit_deny("create_directory", narrow_utf8(parent.wstring()), reason);
+        return make_result(false,
+                           "parent path is not within an allowed browse root (see BrowseFilesystemPolicy)",
+                           "", 2, reason);
+      }
+    }
 
     const fs::path child = parent / fs::path(widen_utf8(nameStr));
     if (fs::exists(child, ec)) {

@@ -34,7 +34,7 @@ The script captures:
 - **Reports sub-menus**: Connection Settings, Report Selections
 - **Logs sub-views**: Events view, Raw view
 
-PNG files are written to `docs/user/images/` and copied to `licensing-php/public/images/docs/` for the website `/docs` page.
+PNG files are written to `docs/user/images/` for the public docs tree (no separate licensing portal copy path in this repository).
 
 **Manual captures** still needed:
 - `agent-backup-tab.png`: open **Backup**, use the wizard through **Plans** (or skip to list), show data, then capture manually.
