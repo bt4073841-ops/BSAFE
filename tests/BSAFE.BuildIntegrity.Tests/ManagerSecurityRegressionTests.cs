@@ -78,15 +78,18 @@ public sealed class ManagerSecurityRegressionTests
     }
 
     [Fact]
-    public void Manager_portal_links_reject_scriptable_schemes()
+    public void Manager_has_no_commercial_portal_link_hooks()
     {
+        // Public tree ships without a shop/licensing portal. Guard against
+        // reintroducing portal account-link helpers that previously needed
+        // safePortalBaseUrl / linkAcct scheme checks.
         var jsPath = Path.Combine(RepoRoot, "bsafe_manager", "static", "js", "manager.js");
         Assert.True(File.Exists(jsPath), $"Expected manager.js at {jsPath}");
         var js = File.ReadAllText(jsPath);
 
-        Assert.Contains("function safePortalBaseUrl", js, StringComparison.Ordinal);
-        Assert.Contains("u.protocol !== 'https:'", js, StringComparison.Ordinal);
-        Assert.Contains("linkAcct.removeAttribute('href')", js, StringComparison.Ordinal);
+        Assert.DoesNotContain("function safePortalBaseUrl", js, StringComparison.Ordinal);
+        Assert.DoesNotContain("linkAcct.removeAttribute('href')", js, StringComparison.Ordinal);
+        Assert.DoesNotContain("licensing-php", js, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

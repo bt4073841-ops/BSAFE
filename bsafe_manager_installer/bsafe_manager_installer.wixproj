@@ -9,7 +9,7 @@
     <!-- ICE validation policy: see bsafe_installer.wixproj (audit W3.13). -->
     <SuppressValidation Condition=" '$(SuppressValidation)' == '' and '$(Configuration)' != 'Release' ">true</SuppressValidation>
     <SuppressValidation Condition=" '$(SuppressValidation)' == '' ">false</SuppressValidation>
-    <BsafeWebsite Condition="'$(BsafeWebsite)' == ''">https://github.com/bt4073841-ops/BSAFE</BsafeWebsite>
+    <BsafeWebsite Condition="'$(BsafeWebsite)' == ''">https://github.com/bt4073841-ops/bsafe-backup</BsafeWebsite>
     <BsafeBinDir>$(BsafeArtifactRoot)\native\x64\$(Configuration)\</BsafeBinDir>
     <BsafeManagerExe>$(BsafeBinDir)bsafe_manager.exe</BsafeManagerExe>
   </PropertyGroup>

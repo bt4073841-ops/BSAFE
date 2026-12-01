@@ -21,10 +21,4 @@
     </PackageReference>
   </ItemGroup>
 
-  <!-- Manager product removed from standalone build -->
-  <ItemGroup>
-    <Compile Remove="ManagerSecurityRegressionTests.cs" />
-    <Compile Remove="ManagerBackupWizardContractTests.cs" />
-    <Compile Remove="ManagerHttpSmokeTests.cs" />
-  </ItemGroup>
 </Project>
