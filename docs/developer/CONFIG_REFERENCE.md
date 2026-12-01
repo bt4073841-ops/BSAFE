@@ -1,6 +1,6 @@
 # BSAFE Agent and Service – Config Reference
 
-Single reference for registry keys and environment variables used by the Windows agent (`bsafe.exe`), service (`bsafe_service.exe`), and local GUI (`bsafe_ui.exe`). For the PHP licensing server, see `licensing-php/ENV_VARS.md`. **Manager** (`bsafe_manager.exe`) has no registry profile here; run `bsafe_manager.exe --help` for `--port`, `--bind`, `--api-key`, `--data-dir`, `--cert` / `--cert-key` / `--cert-password`, `--no-tls`, and `--self-test-json-keys`. Primary machine config lives under `HKLM\SOFTWARE\bsafe\`.
+Single reference for registry keys and environment variables used by the Windows agent (`bsafe.exe`), service (`bsafe_service.exe`), and local GUI (`bsafe_ui.exe`). This public tree has no shop or licensing portal. **Manager** (`bsafe_manager.exe`) has no registry profile here; run `bsafe_manager.exe --help` for `--port`, `--bind`, `--api-key`, `--data-dir`, `--cert` / `--cert-key` / `--cert-password`, `--no-tls`, and `--self-test-json-keys`. Primary machine config lives under `HKLM\SOFTWARE\bsafe\`.
 
 ---
 

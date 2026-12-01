@@ -4,18 +4,11 @@
 #   * The .NET (NuGet) graph reachable from BSAFE.sln. With central
 #     package management (Directory.Packages.props, audit W10.6) every
 #     bump touches one file, so PRs are small and easy to review.
-#   * The licensing-php Composer graph. Stripe SDK + helper libs are
-#     the highest-impact dependency surface for self-hosted portal
-#     deployments.
-#   * GitHub Actions workflows. We rely on action SHAs being current
-#     for the security posture documented in PENTEST_REPORT.md; weekly
-#     bumps prevent silent drift behind upstream patches.
-#   * pip in recovery-linux/recovery-webui (the Python kiosk server)
-#     because it bundles a small set of pinned wheels into the live ISO
-#     and we want CVE PRs there too.
-#   * vcpkg manifest (vcpkg.json baseline). Dependabot's ecosystem
-#     coverage for vcpkg is limited, but listing it here flags PRs when
-#     the baseline commit needs to move.
+#   * GitHub Actions workflows. Weekly bumps keep pinned action SHAs
+#     current for supply-chain hygiene.
+#   * Note: licensing-php Composer was removed with the public scrub
+#     (no shop/portal in this tree). recovery-linux/recovery-webui is
+#     stdlib-only Python (no requirements.txt), so no pip ecosystem.
 #
 # Cadence: weekly on Monday morning UTC. Daily creates noise; monthly
 # leaves CVEs sitting too long. Reviewer can still bump immediately by
@@ -52,20 +45,6 @@ updates:
     commit-message:
       prefix: "deps(nuget)"
 
-  - package-ecosystem: "composer"
-    directory: "/licensing-php"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "06:00"
-      timezone: "Etc/UTC"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "php"
-    commit-message:
-      prefix: "deps(php)"
-
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
@@ -79,17 +58,3 @@ updates:
       - "ci"
     commit-message:
       prefix: "deps(actions)"
-
-  - package-ecosystem: "pip"
-    directory: "/recovery-linux/recovery-webui"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "06:00"
-      timezone: "Etc/UTC"
-    open-pull-requests-limit: 3
-    labels:
-      - "dependencies"
-      - "recovery-linux"
-    commit-message:
-      prefix: "deps(pip)"

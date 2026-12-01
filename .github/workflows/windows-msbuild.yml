@@ -1,5 +1,5 @@
 # Full Windows product build (native + managed + WiX) and integrity tests.
-# Complements path-filtered jobs (build-integrity, licensing-php, linux-recovery-cli).
+# Complements path-filtered jobs (build-integrity, linux-recovery-cli).
 #
 # paths-ignore: docs/markdown-only pushes (identity scrubs, README edits) were
 # firing a full Windows build on every push and emailing failure noise while
@@ -146,6 +146,11 @@ jobs:
       # agent MSI omits the .sys (RDCW fallback). Do not install full WDK
       # on GHA for default CI — too heavy; local/dev machines with WDK
       # still produce the driver.
+      #
+      # LiveGuard sparse MSIX (BuildSparseMsix.ps1): publisher cert is
+      # minted via .NET CertificateRequest when Cert: PSDrive is missing
+      # (common on GHA after Import-Module PKI). Still produces a signed
+      # MSIX + CER for the LiveGuard MSI — no WDK and no store required.
       - name: MSBuild (Recovery x64, WinPE bsafe_recovery.exe)
         shell: cmd
         run: msbuild bsafe\bsafe.vcxproj /m /p:Configuration=Recovery /p:Platform=x64 /p:SolutionDir=%GITHUB_WORKSPACE%\ /v:minimal

@@ -126,10 +126,9 @@ Tick each item when verified. Use "Code/docs" to confirm implementation and "Tes
 
 Re-run internal checks in addition to functional backup and restore testing.
 
-- [ ] **`licensing-php`:** `php licensing-php/tests/run_all.php` (exit code `0`).
-- [ ] **Smoke:** [RUNTIME_SMOKE_CHECKLIST.html](ops/RUNTIME_SMOKE_CHECKLIST.html) for surfaces you changed.
+- [ ] **Smoke:** [SECURITY_CHECKLIST.html](ops/SECURITY_CHECKLIST.html) and agent/Manager smoke for surfaces you changed.
 - [ ] **Production gates:** [SECURITY_CHECKLIST.html](ops/SECURITY_CHECKLIST.html).
-- [ ] **Playbook:** Update the verification log in [PENTEST_REPORT.md](ops/PENTEST_REPORT.md). Schedule external DAST or penetration testing when policy or risk warrants it (the markdown file is an internal playbook, not a certificate).
+- [ ] **CI:** Windows MSBuild + Build integrity green on the release tag commit.
 
 ---
 
