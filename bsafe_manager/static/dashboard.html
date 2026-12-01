@@ -720,7 +720,7 @@
           </select>
         </div>
         <div class="form-row"><label>SMTP user (email)</label><input id="reportSmtpUser" type="text" placeholder="user@contoso.com"></div>
-        <div class="form-row" id="reportSmtpPassRow"><label>SMTP password</label><div class="pw-wrap"><input id="reportSmtpPass" type="password"></div></div>
+        <div class="form-row" id="reportSmtpPassRow"><label>SMTP password</label><div class="pw-wrap"><input id="reportSmtpPass" type="password" placeholder="Leave blank to keep existing" autocomplete="new-password"></div></div>
         <div id="oauthFieldsSection" style="display:none">
           <div class="form-row"><label>Provider</label>
             <select id="reportOAuthProvider">
@@ -729,7 +729,7 @@
             </select>
           </div>
           <div class="form-row"><label>Client ID</label><input id="reportOAuthClientId" type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></div>
-          <div class="form-row"><label>Client Secret</label><div class="pw-wrap"><input id="reportOAuthClientSecret" type="password"></div></div>
+          <div class="form-row"><label>Client Secret</label><div class="pw-wrap"><input id="reportOAuthClientSecret" type="password" placeholder="Leave blank to keep existing" autocomplete="new-password"></div></div>
           <div class="form-row"><label>Tenant ID (M365)</label><input id="reportOAuthTenantId" type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></div>
           <div class="detail" style="font-size:.78rem;margin-top:.25rem">Register an app in Azure AD or Google Cloud Console with SMTP send permissions. Use Client Credentials grant (no user interaction needed).</div>
         </div>

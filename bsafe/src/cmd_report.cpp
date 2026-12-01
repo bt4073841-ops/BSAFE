@@ -144,12 +144,10 @@ static bool read_report_email_config(std::string& to, std::string& from, std::st
   if (smtpPort.empty()) smtpPort = "587";
   std::string ut; reg_read_sz(h, L"ReportSmtpUseTls", ut); useTls = (ut != "0" && ut != "false");
   reg_read_sz(h, L"ReportSmtpUser", smtpUser);
-  reg_read_sz(h, L"ReportSmtpPassword", smtpPassword);
   reg_read_sz(h, L"ReportSmtpAuth", smtpAuth);
   if (smtpAuth.empty()) smtpAuth = "password";
   reg_read_sz(h, L"ReportSmtpOAuthProvider", oauthProvider);
   reg_read_sz(h, L"ReportSmtpOAuthClientId", oauthClientId);
-  reg_read_sz(h, L"ReportSmtpOAuthClientSecret", oauthClientSecret);
   reg_read_sz(h, L"ReportSmtpOAuthTenantId", oauthTenantId);
   std::string ns, nf, nc, nu, npa, npd, nsc, nle;
   notifyOnSuccess = true;
@@ -169,6 +167,11 @@ static bool read_report_email_config(std::string& to, std::string& from, std::st
   if (reg_read_sz(h, L"ReportNotifyScheduleChange", nsc)) notifyOnScheduleChange = (nsc != "0" && nsc != "false");
   if (reg_read_sz(h, L"ReportNotifyLicenseExpiry", nle)) notifyOnLicenseExpiry = (nle != "0" && nle != "false");
   RegCloseKey(h);
+  // DPAPI-wrapped secrets (transparent upgrade of legacy plaintext REG_SZ).
+  smtpPassword = bsafe::service::secret::ReadProtectedString(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpPassword", "");
+  oauthClientSecret = bsafe::service::secret::ReadProtectedString(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpOAuthClientSecret", "");
   return ok;
 }
 static bool write_report_email_config(const std::string& to, const std::string& from, const std::string& smtpHost, const std::string& smtpPort, bool useTls,
@@ -182,11 +185,10 @@ static bool write_report_email_config(const std::string& to, const std::string& 
   if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &h, nullptr) != ERROR_SUCCESS) return false;
   bool ok = reg_write_sz(h, L"ReportEmailTo", to) && reg_write_sz(h, L"ReportEmailFrom", from.empty() ? "bsafe@localhost" : from)
     && reg_write_sz(h, L"ReportSmtpHost", smtpHost) && reg_write_sz(h, L"ReportSmtpPort", smtpPort.empty() ? "587" : smtpPort)
-    && reg_write_sz(h, L"ReportSmtpUseTls", useTls ? "1" : "0") && reg_write_sz(h, L"ReportSmtpUser", smtpUser) && reg_write_sz(h, L"ReportSmtpPassword", smtpPassword)
+    && reg_write_sz(h, L"ReportSmtpUseTls", useTls ? "1" : "0") && reg_write_sz(h, L"ReportSmtpUser", smtpUser)
     && reg_write_sz(h, L"ReportSmtpAuth", smtpAuth.empty() ? "password" : smtpAuth)
     && reg_write_sz(h, L"ReportSmtpOAuthProvider", oauthProvider)
     && reg_write_sz(h, L"ReportSmtpOAuthClientId", oauthClientId)
-    && reg_write_sz(h, L"ReportSmtpOAuthClientSecret", oauthClientSecret)
     && reg_write_sz(h, L"ReportSmtpOAuthTenantId", oauthTenantId)
     && reg_write_sz(h, L"ReportNotifyBackupSuccess", notifyOnSuccess ? "1" : "0")
     && reg_write_sz(h, L"ReportNotifyBackupFailure", notifyOnFailure ? "1" : "0")
@@ -197,6 +199,16 @@ static bool write_report_email_config(const std::string& to, const std::string& 
     && reg_write_sz(h, L"ReportNotifyScheduleChange", notifyOnScheduleChange ? "1" : "0")
     && reg_write_sz(h, L"ReportNotifyLicenseExpiry", notifyOnLicenseExpiry ? "1" : "0");
   RegCloseKey(h);
+  // Empty secret args mean "keep existing" (CLI/UI leave-blank). Non-empty writes
+  // DPAPI ...Enc and deletes legacy plaintext in the same call.
+  if (ok && !smtpPassword.empty()) {
+    ok = bsafe::service::secret::WriteProtectedString(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpPassword", smtpPassword);
+  }
+  if (ok && !oauthClientSecret.empty()) {
+    ok = bsafe::service::secret::WriteProtectedString(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpOAuthClientSecret", oauthClientSecret);
+  }
   return ok;
 }
 static bool clear_report_email_config() {
@@ -204,9 +216,9 @@ static bool clear_report_email_config() {
   if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", 0, KEY_SET_VALUE, &h) != ERROR_SUCCESS) return true;
   RegDeleteValueW(h, L"ReportEmailTo"); RegDeleteValueW(h, L"ReportEmailFrom");
   RegDeleteValueW(h, L"ReportSmtpHost"); RegDeleteValueW(h, L"ReportSmtpPort"); RegDeleteValueW(h, L"ReportSmtpUseTls");
-  RegDeleteValueW(h, L"ReportSmtpUser"); RegDeleteValueW(h, L"ReportSmtpPassword");
+  RegDeleteValueW(h, L"ReportSmtpUser");
   RegDeleteValueW(h, L"ReportSmtpAuth"); RegDeleteValueW(h, L"ReportSmtpOAuthProvider");
-  RegDeleteValueW(h, L"ReportSmtpOAuthClientId"); RegDeleteValueW(h, L"ReportSmtpOAuthClientSecret");
+  RegDeleteValueW(h, L"ReportSmtpOAuthClientId");
   RegDeleteValueW(h, L"ReportSmtpOAuthTenantId");
   RegDeleteValueW(h, L"ReportNotifyBackupSuccess"); RegDeleteValueW(h, L"ReportNotifyBackupFailure");
   RegDeleteValueW(h, L"ReportNotifyConfigChanges"); RegDeleteValueW(h, L"ReportNotifyUpdatesAvailable");
@@ -214,6 +226,10 @@ static bool clear_report_email_config() {
   RegDeleteValueW(h, L"ReportNotifyScheduleChange"); RegDeleteValueW(h, L"ReportNotifyLicenseExpiry");
   RegDeleteValueW(h, L"ReportLicenseExpiryWarnSentFor");
   RegCloseKey(h);
+  bsafe::service::secret::DeleteProtectedString(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpPassword");
+  bsafe::service::secret::DeleteProtectedString(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpOAuthClientSecret");
   return true;
 }
 
@@ -321,9 +337,11 @@ int cmd_report_email_get(const Args& args) {
       Machine::key(true, "TO", to); Machine::key(true, "FROM", from); Machine::key(true, "SMTP_HOST", smtpHost);
       Machine::key(true, "SMTP_PORT", smtpPort); Machine::key(true, "USE_TLS", useTls ? "1" : "0");
       Machine::key(true, "SMTP_USER", smtpUser);
+      Machine::key(true, "HAS_SMTP_PASSWORD", smtpPassword.empty() ? "0" : "1");
       Machine::key(true, "SMTP_AUTH", smtpAuth);
       Machine::key(true, "OAUTH_PROVIDER", oauthProvider);
       Machine::key(true, "OAUTH_CLIENT_ID", oauthClientId);
+      Machine::key(true, "HAS_OAUTH_CLIENT_SECRET", oauthClientSecret.empty() ? "0" : "1");
       Machine::key(true, "OAUTH_TENANT_ID", oauthTenantId);
       Machine::key(true, "NOTIFY_ON_SUCCESS", notifyOnSuccess ? "1" : "0");
       Machine::key(true, "NOTIFY_ON_FAILURE", notifyOnFailure ? "1" : "0");
@@ -336,8 +354,13 @@ int cmd_report_email_get(const Args& args) {
       Machine::result_ok(true);
     } else {
       std::cout << "Report email: To=" << to << " From=" << from << " SMTP=" << smtpHost << ":" << smtpPort << (useTls ? " TLS" : "")
-                << " Auth=" << smtpAuth;
-      if (smtpAuth == "oauth2") std::cout << " Provider=" << oauthProvider << " ClientId=" << oauthClientId << " TenantId=" << oauthTenantId;
+                << " Auth=" << smtpAuth
+                << " Password=" << (smtpPassword.empty() ? "unset" : "set");
+      if (smtpAuth == "oauth2") {
+        std::cout << " Provider=" << oauthProvider << " ClientId=" << oauthClientId
+                  << " ClientSecret=" << (oauthClientSecret.empty() ? "unset" : "set")
+                  << " TenantId=" << oauthTenantId;
+      }
       std::cout << " Notify(success=" << (notifyOnSuccess ? "1" : "0")
                 << ",failure=" << (notifyOnFailure ? "1" : "0")
                 << ",config=" << (notifyOnConfigChange ? "1" : "0")

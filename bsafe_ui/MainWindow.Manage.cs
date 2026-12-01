@@ -573,10 +573,10 @@ public partial class MainWindow
         }, 2));
         _oauthFieldsPanel.Children.Add(WithTopMargin(Labeled("Provider", _reportSmtpOAuthProvider), 4));
         _oauthFieldsPanel.Children.Add(WithTopMargin(Labeled("Client ID", StyledInput(_reportSmtpOAuthClientId)), 4));
-        _oauthFieldsPanel.Children.Add(WithTopMargin(Labeled("Client Secret", PasswordWithReveal(_reportSmtpOAuthClientSecret)), 4));
+        _oauthFieldsPanel.Children.Add(WithTopMargin(Labeled("Client Secret (leave blank to keep)", PasswordWithReveal(_reportSmtpOAuthClientSecret)), 4));
         _oauthFieldsPanel.Children.Add(WithTopMargin(Labeled("Tenant ID (M365 only)", StyledInput(_reportSmtpOAuthTenantId)), 4));
 
-        _passwordFieldRow = WithTopMargin(Labeled("Password (required for authenticated SMTP)", PasswordWithReveal(_reportSmtpPassword)), 4);
+        _passwordFieldRow = WithTopMargin(Labeled("Password (leave blank to keep existing)", PasswordWithReveal(_reportSmtpPassword)), 4);
 
         var connStack = new StackPanel
         {
@@ -2019,14 +2019,24 @@ public partial class MainWindow
                 _reportSmtpPort.Text = GetField(resp, "smtpPort") ?? "587";
                 _reportSmtpUseTls.IsChecked = string.Equals(GetField(resp, "useTls"), "1", StringComparison.Ordinal) || string.Equals(GetField(resp, "useTls"), "true", StringComparison.OrdinalIgnoreCase);
                 _reportSmtpUser.Text = GetField(resp, "smtpUser") ?? "";
-                _reportSmtpPassword.Password = GetField(resp, "smtpPassword") ?? "";
+                // Secrets are never returned over IPC; blank means keep-on-save.
+                _reportSmtpPassword.Password = "";
 
                 SelectComboByTag(_reportSmtpAuth, GetField(resp, "smtpAuth") ?? "password");
                 SelectComboByTag(_reportSmtpOAuthProvider, GetField(resp, "oauthProvider") ?? "microsoft");
                 _reportSmtpOAuthClientId.Text = GetField(resp, "oauthClientId") ?? "";
-                _reportSmtpOAuthClientSecret.Password = GetField(resp, "oauthClientSecret") ?? "";
+                _reportSmtpOAuthClientSecret.Password = "";
                 _reportSmtpOAuthTenantId.Text = GetField(resp, "oauthTenantId") ?? "";
                 UpdateOAuthFieldsVisibility();
+                var hasPassword = string.Equals(GetField(resp, "hasPassword"), "1", StringComparison.Ordinal);
+                var hasClientSecret = string.Equals(GetField(resp, "hasClientSecret"), "1", StringComparison.Ordinal);
+                if (hasPassword || hasClientSecret)
+                {
+                    var bits = new List<string>();
+                    if (hasPassword) bits.Add("SMTP password is set");
+                    if (hasClientSecret) bits.Add("OAuth client secret is set");
+                    AppendOutput($"[{DateTime.Now:T}] [reports] {string.Join("; ", bits)} (leave blank to keep).");
+                }
 
                 var hasFlags = GetField(resp, "notifyOnSuccess") != null;
                 _reportOnBackupSuccess.IsChecked = !hasFlags || string.Equals(GetField(resp, "notifyOnSuccess"), "1", StringComparison.Ordinal);
@@ -2097,12 +2107,16 @@ public partial class MainWindow
         {
             fields["oauthProvider"] = GetComboTag(_reportSmtpOAuthProvider);
             fields["oauthClientId"] = _reportSmtpOAuthClientId.Text?.Trim() ?? "";
-            fields["oauthClientSecret"] = _reportSmtpOAuthClientSecret.Password?.Trim() ?? "";
+            var clientSecret = _reportSmtpOAuthClientSecret.Password?.Trim() ?? "";
+            if (!string.IsNullOrEmpty(clientSecret))
+                fields["oauthClientSecret"] = clientSecret;
             fields["oauthTenantId"] = _reportSmtpOAuthTenantId.Text?.Trim() ?? "";
         }
         else
         {
-            fields["smtpPassword"] = _reportSmtpPassword.Password?.Trim() ?? "";
+            var smtpPassword = _reportSmtpPassword.Password?.Trim() ?? "";
+            if (!string.IsNullOrEmpty(smtpPassword))
+                fields["smtpPassword"] = smtpPassword;
         }
         await ExecuteIpcAsync("report_email_set", fields);
     }

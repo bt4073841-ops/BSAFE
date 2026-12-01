@@ -2,9 +2,11 @@
 //
 // registry_secret: a tiny abstraction for "store a string in HKLM
 // the registry in a way that is not plaintext on disk." Today the
-// agent stores ManagerApiKey, AgentToken, PairingSecret,
+// agent historically stored ManagerApiKey, AgentToken, PairingSecret,
 // ReportSmtpPassword, ReportSmtpOAuthClientSecret, LicenseKey, and
-// EntitlementToken as REG_SZ plaintext under HKLM. The audit grievance
+// EntitlementToken as REG_SZ plaintext under HKLM. AgentToken,
+// PairingSecret, ReportSmtpPassword, and ReportSmtpOAuthClientSecret
+// now use this module's DPAPI wrappers. The audit grievance
 // from BENDOC task 7 ("Single secrets/crypto module with vetted
 // primitives") and the explicit follow-up item in CODEBASE_AUDIT.md
 // ("plaintext secrets in the registry") both apply.

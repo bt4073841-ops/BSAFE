@@ -46,7 +46,7 @@
       <h2>Notes (no code change or optional later)</h2>
       <ul>
         <li><strong>SMTP credentials:</strong> Service test, CLI test, and actual report delivery pass SMTP user/password when configured, via <code>curl.exe</code> (smtp:// URL with optional user:password).</li>
-        <li><strong>Report email config in registry:</strong> Passwords are stored in <code>HKLM\SOFTWARE\bsafe\Config</code> as plain text. For higher security consider DPAPI or a credential store.</li>
+        <li><strong>Report email config in registry:</strong> SMTP password and OAuth client secret are stored DPAPI-protected (<code>ReportSmtpPasswordEnc</code> / <code>ReportSmtpOAuthClientSecretEnc</code>). Legacy plaintext values are upgraded on read.</li>
         <li><strong>Recover list/browse timeouts:</strong> <code>list</code> and <code>browse</code> use the generic <code>run_cli</code> timeout (6.5 hours). For very large repos a longer timeout might be needed.</li>
       </ul>
 
