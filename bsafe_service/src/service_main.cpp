@@ -1014,14 +1014,17 @@ static bool load_report_email_runtime_config(std::string& toOut, Smtp::Config& c
   cfgOut.port = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPort", "587");
   cfgOut.from = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportEmailFrom", "");
   cfgOut.user = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUser", "");
-  cfgOut.password = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPassword", "");
+  // DPAPI-wrapped (...Enc) with transparent upgrade of legacy plaintext REG_SZ.
+  cfgOut.password = bsafe::service::secret::ReadProtectedString(
+      HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPassword", "");
   cfgOut.useTls = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUseTls", "1"), true);
   std::string auth = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpAuth", "password");
   if (auth == "oauth2") {
     cfgOut.authMethod        = Smtp::AuthMethod::OAuth2;
     cfgOut.oauthProvider     = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthProvider", "microsoft");
     cfgOut.oauthClientId     = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthClientId", "");
-    cfgOut.oauthClientSecret = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthClientSecret", "");
+    cfgOut.oauthClientSecret = bsafe::service::secret::ReadProtectedString(
+        HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthClientSecret", "");
     cfgOut.oauthTenantId     = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthTenantId", "");
   }
   notifyOut.backupSuccess = parse_registry_bool(get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyBackupSuccess", "1"), true);
@@ -6282,12 +6285,20 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req, HANDLE pip
     resp.fields["smtpPort"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPort", "587");
     resp.fields["useTls"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUseTls", "1");
     resp.fields["smtpUser"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUser", "");
-    resp.fields["smtpPassword"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPassword", "");
+    // Never return raw secrets over IPC. Presence only (ReadProtectedString
+    // also upgrades legacy plaintext REG_SZ -> ...Enc on this path).
+    const bool hasPassword = !bsafe::service::secret::ReadProtectedString(
+                                  HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPassword", "")
+                                  .empty();
+    const bool hasClientSecret = !bsafe::service::secret::ReadProtectedString(
+                                      HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthClientSecret", "")
+                                      .empty();
+    resp.fields["hasPassword"] = hasPassword ? "1" : "0";
+    resp.fields["hasClientSecret"] = hasClientSecret ? "1" : "0";
     resp.fields["from"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportEmailFrom", "");
     resp.fields["smtpAuth"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpAuth", "password");
     resp.fields["oauthProvider"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthProvider", "");
     resp.fields["oauthClientId"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthClientId", "");
-    resp.fields["oauthClientSecret"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthClientSecret", "");
     resp.fields["oauthTenantId"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthTenantId", "");
     resp.fields["notifyOnSuccess"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyBackupSuccess", "1");
     resp.fields["notifyOnFailure"] = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportNotifyBackupFailure", "1");
@@ -6338,6 +6349,18 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req, HANDLE pip
       if (wrote) changedFields.push_back(field);
       return wrote;
     };
+    // Secrets: absent or empty field means "keep existing" (UI leave-blank).
+    // Non-empty writes DPAPI-protected ...Enc and deletes legacy plaintext.
+    auto write_secret_if_present = [&](const char* field, const wchar_t* regName) {
+      auto it = req.fields.find(field);
+      if (it == req.fields.end()) return true;
+      const std::string& v = it->second;
+      if (v.empty()) return true;
+      const bool wrote = bsafe::service::secret::WriteProtectedString(
+          HKEY_LOCAL_MACHINE, rootPath, regName, v);
+      if (wrote) changedFields.push_back(field);
+      return wrote;
+    };
     auto write_bool01_if_present = [&](const char* field, const wchar_t* regName, const char* defaultValue) {
       auto it = req.fields.find(field);
       if (it == req.fields.end()) return true;
@@ -6353,12 +6376,12 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req, HANDLE pip
     ok = ok && write_if_present("smtpPort", L"ReportSmtpPort", "587");
     ok = ok && write_bool01_if_present("useTls", L"ReportSmtpUseTls", "1");
     ok = ok && write_if_present("smtpUser", L"ReportSmtpUser", nullptr);
-    ok = ok && write_if_present("smtpPassword", L"ReportSmtpPassword", nullptr);
+    ok = ok && write_secret_if_present("smtpPassword", L"ReportSmtpPassword");
     ok = ok && write_if_present("from", L"ReportEmailFrom", nullptr);
     ok = ok && write_if_present("smtpAuth", L"ReportSmtpAuth", "password");
     ok = ok && write_if_present("oauthProvider", L"ReportSmtpOAuthProvider", nullptr);
     ok = ok && write_if_present("oauthClientId", L"ReportSmtpOAuthClientId", nullptr);
-    ok = ok && write_if_present("oauthClientSecret", L"ReportSmtpOAuthClientSecret", nullptr);
+    ok = ok && write_secret_if_present("oauthClientSecret", L"ReportSmtpOAuthClientSecret");
     ok = ok && write_if_present("oauthTenantId", L"ReportSmtpOAuthTenantId", nullptr);
     ok = ok && write_bool01_if_present("notifyOnSuccess", L"ReportNotifyBackupSuccess", "1");
     ok = ok && write_bool01_if_present("notifyOnFailure", L"ReportNotifyBackupFailure", "1");
@@ -6391,9 +6414,9 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req, HANDLE pip
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, rootPath, 0, KEY_SET_VALUE, &h) == ERROR_SUCCESS) {
       RegDeleteValueW(h, L"ReportEmailTo"); RegDeleteValueW(h, L"ReportEmailFrom");
       RegDeleteValueW(h, L"ReportSmtpHost"); RegDeleteValueW(h, L"ReportSmtpPort");
-      RegDeleteValueW(h, L"ReportSmtpUseTls"); RegDeleteValueW(h, L"ReportSmtpUser"); RegDeleteValueW(h, L"ReportSmtpPassword");
+      RegDeleteValueW(h, L"ReportSmtpUseTls"); RegDeleteValueW(h, L"ReportSmtpUser");
       RegDeleteValueW(h, L"ReportSmtpAuth"); RegDeleteValueW(h, L"ReportSmtpOAuthProvider");
-      RegDeleteValueW(h, L"ReportSmtpOAuthClientId"); RegDeleteValueW(h, L"ReportSmtpOAuthClientSecret");
+      RegDeleteValueW(h, L"ReportSmtpOAuthClientId");
       RegDeleteValueW(h, L"ReportSmtpOAuthTenantId");
       RegDeleteValueW(h, L"ReportNotifyBackupSuccess"); RegDeleteValueW(h, L"ReportNotifyBackupFailure");
       RegDeleteValueW(h, L"ReportNotifyConfigChanges"); RegDeleteValueW(h, L"ReportNotifyUpdatesAvailable");
@@ -6402,27 +6425,32 @@ static BsafeIpc::Message handle_request(const BsafeIpc::Message& req, HANDLE pip
       RegDeleteValueW(h, L"ReportLicenseExpiryWarnSentFor");
       RegCloseKey(h);
     }
+    bsafe::service::secret::DeleteProtectedString(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPassword");
+    bsafe::service::secret::DeleteProtectedString(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthClientSecret");
     return make_result(true, "report email settings cleared");
   }
   if (req.verb == "report_email_test") {
-    std::string to = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportEmailTo", "");
-    std::string host = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpHost", "");
+    const wchar_t* rootPath = L"SOFTWARE\\bsafe\\Config";
+    std::string to = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportEmailTo", "");
+    std::string host = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpHost", "");
     if (to.empty() || host.empty()) return make_result(false, "Configure email To and SMTP host first.");
-    std::string useTlsStr = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpUseTls", "1");
+    std::string useTlsStr = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUseTls", "1");
     Smtp::Config cfg;
     cfg.host     = host;
-    cfg.port     = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpPort", "587");
-    cfg.from     = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportEmailFrom", "");
-    cfg.user     = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpUser", "");
-    cfg.password = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpPassword", "");
+    cfg.port     = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPort", "587");
+    cfg.from     = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportEmailFrom", "");
+    cfg.user     = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpUser", "");
+    cfg.password = bsafe::service::secret::ReadProtectedString(
+        HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpPassword", "");
     cfg.useTls   = (useTlsStr == "1" || useTlsStr == "true");
-    std::string auth = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpAuth", "password");
+    std::string auth = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpAuth", "password");
     if (auth == "oauth2") {
       cfg.authMethod        = Smtp::AuthMethod::OAuth2;
-      cfg.oauthProvider     = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpOAuthProvider", "microsoft");
-      cfg.oauthClientId     = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpOAuthClientId", "");
-      cfg.oauthClientSecret = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpOAuthClientSecret", "");
-      cfg.oauthTenantId     = get_registry_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpOAuthTenantId", "");
+      cfg.oauthProvider     = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthProvider", "microsoft");
+      cfg.oauthClientId     = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthClientId", "");
+      cfg.oauthClientSecret = bsafe::service::secret::ReadProtectedString(
+          HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthClientSecret", "");
+      cfg.oauthTenantId     = get_registry_string(HKEY_LOCAL_MACHINE, rootPath, L"ReportSmtpOAuthTenantId", "");
     }
     auto r = Smtp::send(cfg, to, "BSAFE Report Test",
                         "This is a test email from BSAFE report notification.");

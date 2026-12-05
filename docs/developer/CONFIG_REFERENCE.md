@@ -42,9 +42,11 @@ All paths under `HKLM\SOFTWARE\bsafe` (64-bit). Set by the installer or at runti
 | `SOFTWARE\bsafe\Config` | `LiveGuardIntervalSec` | Minimum seconds between non-forced captures of the same path (default `15`). |
 | `SOFTWARE\bsafe\Config` | `LiveGuardCloseGraceSec` | Cooldown before purge after close (default `30`; used by future close heuristics). |
 | `SOFTWARE\bsafe\Config` | `LiveGuardRoots` | Optional `;`-separated absolute roots for future directory watchers. |
-| `SOFTWARE\bsafe\Config` | `ReportEmailTo`, `ReportEmailFrom`, `ReportSmtpHost`, `ReportSmtpPort`, `ReportSmtpUseTls`, `ReportSmtpUser`, `ReportSmtpPassword` | Report email / SMTP basic auth settings. |
+| `SOFTWARE\bsafe\Config` | `ReportEmailTo`, `ReportEmailFrom`, `ReportSmtpHost`, `ReportSmtpPort`, `ReportSmtpUseTls`, `ReportSmtpUser` | Report email / SMTP basic auth settings (non-secret). |
+| `SOFTWARE\bsafe\Config` | `ReportSmtpPasswordEnc` | DPAPI-protected SMTP password (`CRYPTPROTECT_LOCAL_MACHINE`). Legacy plaintext `ReportSmtpPassword` is upgraded on read and deleted. |
 | `SOFTWARE\bsafe\Config` | `ReportSmtpAuth` | `password` (default) or `oauth2`. When `oauth2`, uses XOAUTH2 bearer token instead of password. |
-| `SOFTWARE\bsafe\Config` | `ReportSmtpOAuthProvider`, `ReportSmtpOAuthClientId`, `ReportSmtpOAuthClientSecret`, `ReportSmtpOAuthTenantId` | OAuth2 Client Credentials settings for M365 / Google Workspace SMTP. |
+| `SOFTWARE\bsafe\Config` | `ReportSmtpOAuthProvider`, `ReportSmtpOAuthClientId`, `ReportSmtpOAuthTenantId` | OAuth2 Client Credentials settings for M365 / Google Workspace SMTP (non-secret). |
+| `SOFTWARE\bsafe\Config` | `ReportSmtpOAuthClientSecretEnc` | DPAPI-protected OAuth client secret. Legacy plaintext `ReportSmtpOAuthClientSecret` is upgraded on read and deleted. |
 | `SOFTWARE\bsafe\Destinations` | *(value names)* | Destination names; values = repo path. |
 | `SOFTWARE\bsafe\Scheduler\Repos` | *(values)* | List of repo paths managed by scheduler. |
 | `SOFTWARE\bsafe\RecoveryInfo` | *(agent backup path etc.)* | Recovery-related state. |

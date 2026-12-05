@@ -142,7 +142,7 @@
   <header>
     <h1>BSAFE</h1>
     <p class="subtitle">Deduplicated block backup for Windows. VSS snapshots, content-addressable storage, AES-256 encryption, granular file recovery, fast restore.</p>
-    <p style="color:var(--text-muted);font-size:.9rem;">This documents the BSAFE agent (<code>bsafe.exe</code>). For the management dashboard server, see <a href="DOCUMENTATION_SERVER.html">BSAFE Management Server documentation</a>. For licensing, plans, and entitlement APIs, see <a href="DOCUMENTATION_LICENSING_SERVER.html">BSAFE Licensing Server documentation</a>.</p>
+    <p style="color:var(--text-muted);font-size:.9rem;">This documents the BSAFE agent (<code>bsafe.exe</code>). For the local Manager dashboard, see <a href="USER_LOCAL_MANAGER_GUIDE.html">Local Manager guide</a>. The commercial licensing portal is not part of this repository.</p>
   </header>
 
   <nav class="toc" aria-label="Table of contents">
@@ -248,7 +248,7 @@ bsafe.exe set-server --server-url https://dashboard-host:8443 --api-key YOUR_KEY
 
 # Optional repo-scoped override
 bsafe.exe set-server --repo E:\backups --server-url https://dashboard-host:8443 --api-key YOUR_KEY</code></pre>
-    <p>See <a href="DOCUMENTATION_SERVER.html">BSAFE Management Server documentation</a> for server setup, TLS certificates, and dashboard details.</p>
+    <p>See <a href="USER_LOCAL_MANAGER_GUIDE.html">Local Manager guide</a> for dashboard setup, TLS certificates, and operator workflows.</p>
 
     <p><strong>Tips:</strong> Add <code>--resume</code> to backup for interrupt/resume support. Add <code>--gc-after</code> to run retention after each backup. Add <code>--telemetry</code> for structured output (scripting/GUI). Incrementals are automatic (only changed data is stored). The NTFS USN journal is used automatically to skip reading unchanged blocks.</p>
 
@@ -277,7 +277,7 @@ bsafe.exe restore --repo E:\backups --latest --out D:\r.vhdx --recovery-escrow D
         <li><strong>GC</strong> - Apply retention policy and remove unreferenced manifests/packs.</li>
         <li><strong>Repack</strong> - Rewrite packs so only referenced chunks remain; reclaims space.</li>
         <li><strong>Diag</strong> - VSS testing, self-test, and readiness audit.</li>
-        <li><strong>Report</strong> - View recent operation reports (backup, restore, verify, gc, repack). Reports are stored as JSON, written to the Windows Event Log, and pushed to a dashboard server if configured (see <a href="DOCUMENTATION_SERVER.html">server docs</a>).</li>
+        <li><strong>Report</strong> - View recent operation reports (backup, restore, verify, gc, repack). Reports are stored as JSON, written to the Windows Event Log, and pushed to a Manager if configured (see <a href="USER_LOCAL_MANAGER_GUIDE.html">Manager guide</a>).</li>
         <li><strong>recovery-kit</strong> - Export a non-secret recovery checklist (<code>export</code>) or create an offline escrow file (<code>escrow-create</code>) for encrypted repos. See <a href="#recovery-kit-command">command reference</a> and <a href="USER_RECOVERY_KIT_AND_ESCROW.html">user guide</a>.</li>
         <li><strong>show-machine-info</strong> - Print machine_info (cores, arch, NICs/MACs, disks) from a manifest for use when creating a Hyper-V or planning restore.</li>
         <li><strong>Recovery</strong> - The repo database <code>bsafe.bst</code> (at repo root) stores machine identity, latest pointer, retention, and backup state. Backup writes details automatically; <code>put-details</code> and <code>get-details</code> manage them on demand.</li>
@@ -741,7 +741,7 @@ bsafe.exe add-user --name &lt;destination&gt; --user ... --pass ...  # credentia
           <tr><td><code>diag audit</code></td><td><code>[--repo &lt;path&gt;]</code> <code>[--telemetry]</code></td><td>Readiness checklist; optional repo checks.</td></tr>
           <tr><td><code>diag rebuild-index</code></td><td><code>--repo &lt;path&gt;</code></td><td>Rebuild index.bsi from pack trailers (recovery).</td></tr>
           <tr><td><code>report</code></td><td><code>--repo &lt;path&gt;</code> <code>[--count N]</code> <code>[--telemetry]</code></td><td>Show recent operation reports from repo/reports/.</td></tr>
-          <tr><td><code>set-server</code></td><td><code>[--repo &lt;path&gt;]</code> <code>--server-url &lt;url&gt;</code> <code>--api-key &lt;key&gt;</code> <code>[--dont-verify-cert]</code> <code>[--pairing-secret &lt;secret&gt;]</code></td><td>Configure Manager, register via <code>/api/register</code>, store credentials in HKLM. Optional repo URL override in <code>bsafe.bst</code>. See <a href="DOCUMENTATION_SERVER.html">server docs</a>.</td></tr>
+          <tr><td><code>set-server</code></td><td><code>[--repo &lt;path&gt;]</code> <code>--server-url &lt;url&gt;</code> <code>--api-key &lt;key&gt;</code> <code>[--dont-verify-cert]</code> <code>[--pairing-secret &lt;secret&gt;]</code></td><td>Configure Manager, register via <code>/api/register</code>, store credentials in HKLM. Optional repo URL override in <code>bsafe.bst</code>. See <a href="USER_LOCAL_MANAGER_GUIDE.html">Manager guide</a>.</td></tr>
           <tr><td><code>unset-server</code></td><td><code>[--repo &lt;path&gt;]</code></td><td>Remove Manager config and call <code>/api/unregister</code> when possible.</td></tr>
           <tr><td><code>poll-server</code></td><td><code>[--repo &lt;path&gt;]</code></td><td>Poll Manager for remote commands (requires licensed remote permission).</td></tr>
           <tr><td><code>report-email-get</code></td><td>none or <code>[--telemetry]</code></td><td>Print report email/SMTP/OAuth settings from HKLM.</td></tr>
@@ -1042,7 +1042,7 @@ bsafe.exe set-server --server-url https://dashboard:8443 --api-key YOUR_KEY --do
 # Optional repo-scoped override
 bsafe.exe set-server --repo E:\backups --server-url https://dashboard:8443 --api-key YOUR_KEY
 
-# See DOCUMENTATION_SERVER.html for server setup examples
+# See USER_LOCAL_MANAGER_GUIDE.html for Manager setup examples
 
 
 # ---- Diagnostics and machine info ----
@@ -1183,7 +1183,7 @@ bsafe.exe license-refresh</code></pre>
       </ul>
 
       <h3>Token security model</h3>
-      <p>Entitlements are JWT tokens signed by the licensing server with RS256 private key. The client validates token signature using embedded public key and also validates issuer, audience, and expiry before applying policy. For key rotation and deployment details, see <a href="DOCUMENTATION_LICENSING_SERVER.html">DOCUMENTATION_LICENSING_SERVER.html</a>.</p>
+      <p>Community BSAFE builds ship unlocked. Historical entitlement notes described JWT tokens signed by a commercial licensing server; that portal and its docs are not part of this repository.</p>
     </section>
 
     <hr>

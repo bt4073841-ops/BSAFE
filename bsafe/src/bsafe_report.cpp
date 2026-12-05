@@ -834,12 +834,10 @@ static bool read_report_email_registry(std::string& to, std::string& from, std::
   std::string utStr = reg_read_string(h, L"ReportSmtpUseTls");
   useTls = (utStr != "0" && utStr != "false");
   smtpUser = reg_read_string(h, L"ReportSmtpUser");
-  smtpPassword = reg_read_string(h, L"ReportSmtpPassword");
   smtpAuth = reg_read_string(h, L"ReportSmtpAuth");
   if (smtpAuth.empty()) smtpAuth = "password";
   oauthProvider = reg_read_string(h, L"ReportSmtpOAuthProvider");
   oauthClientId = reg_read_string(h, L"ReportSmtpOAuthClientId");
-  oauthClientSecret = reg_read_string(h, L"ReportSmtpOAuthClientSecret");
   oauthTenantId = reg_read_string(h, L"ReportSmtpOAuthTenantId");
   notifyOnBackupSuccess = true;
   notifyOnBackupFailure = true;
@@ -863,6 +861,10 @@ static bool read_report_email_registry(std::string& to, std::string& from, std::
     notifyOnUpdatesAvailable = !(notifyStr == "0" || notifyStr == "false");
   }
   RegCloseKey(h);
+  smtpPassword = bsafe::service::secret::ReadProtectedString(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpPassword", "");
+  oauthClientSecret = bsafe::service::secret::ReadProtectedString(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\bsafe\\Config", L"ReportSmtpOAuthClientSecret", "");
   return !to.empty() && !host.empty();
 }
 

@@ -180,7 +180,7 @@
         <li><strong>Authentication:</strong> Session cookie validated on WebSocket upgrade. Same 8-hour idle / 24-hour absolute timeout as HTTP.</li>
         <li><strong>Authorization:</strong> <code>query</code> messages require operator role or higher. Read-only subscriptions are available to all authenticated users.</li>
         <li><strong>Rate limiting:</strong> <code>browse_filesystem</code> is capped at 10/second per agent, <code>find_bsafe_bst</code> at 2/second, and <code>create_directory</code> at 5/second per agent.</li>
-        <li><strong>Secret masking:</strong> Fields named <code>smtpPassword</code>, <code>password</code>, <code>unc_password</code>, <code>secret</code>, <code>apiKey</code> in <code>ipc_result</code> payloads are replaced with <code>********</code> before forwarding to the browser. Set operations still accept real values.</li>
+        <li><strong>Secret masking:</strong> Fields named <code>smtpPassword</code>, <code>password</code>, <code>unc_password</code>, <code>secret</code>, <code>apiKey</code> in <code>ipc_result</code> payloads are replaced with <code>********</code> before forwarding to the browser. Set operations still accept real values. <code>report_email_get</code> no longer returns raw SMTP/OAuth secrets (uses <code>hasPassword</code> / <code>hasClientSecret</code>).</li>
         <li><strong>Audit logging:</strong> All mutating verbs invoked via the browser WebSocket are logged with username, machine, and verb to the manager's runtime log.</li>
       </ul>
 

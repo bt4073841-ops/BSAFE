@@ -4507,17 +4507,23 @@ async function loadRemoteEmailConfig() {
   setVal('reportSmtpHost', f.smtpHost);
   setVal('reportSmtpPort', f.smtpPort || '587');
   setVal('reportSmtpUser', f.smtpUser);
-  setVal('reportSmtpPass', f.smtpPassword);
+  // Secrets are never returned over IPC; leave inputs blank (keep-on-save).
+  setVal('reportSmtpPass', '');
   var tlsEl = document.getElementById('reportSmtpUseTls');
   if (tlsEl) tlsEl.checked = (f.useTls === '1' || f.useTls === 'true');
   var authEl = document.getElementById('reportSmtpAuth');
   if (authEl) authEl.value = f.smtpAuth === 'oauth2' ? 'oauth2' : 'password';
   setVal('reportOAuthProvider', f.oauthProvider || 'microsoft');
   setVal('reportOAuthClientId', f.oauthClientId);
-  setVal('reportOAuthClientSecret', f.oauthClientSecret);
+  setVal('reportOAuthClientSecret', '');
   setVal('reportOAuthTenantId', f.oauthTenantId);
   toggleOAuthFields();
-  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">Config loaded from agent.</div>';
+  var hints = [];
+  if (f.hasPassword === '1') hints.push('SMTP password is set on the agent (leave blank to keep)');
+  if (f.hasClientSecret === '1') hints.push('OAuth client secret is set on the agent (leave blank to keep)');
+  var okMsg = 'Config loaded from agent.';
+  if (hints.length) okMsg += ' ' + hints.join('. ') + '.';
+  if (msgEl) msgEl.innerHTML = '<div class="msg-ok">' + escHtml(okMsg) + '</div>';
 }
 
 async function saveRemoteEmailConfig() {
@@ -4540,10 +4546,12 @@ async function saveRemoteEmailConfig() {
     var provEl = document.getElementById('reportOAuthProvider');
     payload.oauthProvider = provEl ? provEl.value : 'microsoft';
     payload.oauthClientId = (document.getElementById('reportOAuthClientId').value || '').trim();
-    payload.oauthClientSecret = (document.getElementById('reportOAuthClientSecret').value || '').trim();
+    var csec = (document.getElementById('reportOAuthClientSecret').value || '').trim();
+    if (csec) payload.oauthClientSecret = csec;
     payload.oauthTenantId = (document.getElementById('reportOAuthTenantId').value || '').trim();
   } else {
-    payload.smtpPassword = (document.getElementById('reportSmtpPass').value || '').trim();
+    var pass = (document.getElementById('reportSmtpPass').value || '').trim();
+    if (pass) payload.smtpPassword = pass;
   }
   var r = await agentIpc('report_email_set', payload);
   if (msgEl) msgEl.innerHTML = r.ok ? '<div class="msg-ok">Email config saved to agent.</div>' : '<div class="msg-err">' + escHtml(r.error || r.message || 'Failed') + '</div>';
